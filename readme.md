@@ -2,7 +2,9 @@
 
 > Enhanced community fork adding **9 hardware & pro-software UI designs** (with segmented LED & analog-needle S-meters), **unified plugin & decoder management**, **real-time Audio DNR / Auto-Notch / EQ**, a **native live CW Morse decoder**, a **smart preset/lockout scanner**, **native KiwiSDR & Uni Twente WebSDR sources**, and **DAB+ MOT/TII & FM RDS reliability fixes**.
 >
-> **Prebuilt Download (Linux x86_64, incl. Uni Twente WebSDR & all 39 plugins):** [Download `sdrpp-ultimate-linux-x86_64.tar.gz` (`v1.3.2-ultimate`)](https://github.com/echo3x3e/SDRPlusPlus/releases/tag/v1.3.2-ultimate)
+> **Prebuilt Downloads (incl. Uni Twente WebSDR, KiwiSDR, CW Decoder, VIP Workbench & 9 themes):**
+> - **Windows x64:** [`sdrpp-ultimate-windows-x64.zip` (`v1.3.2-ultimate`)](https://github.com/echo3x3e/SDRPlusPlus/releases/download/v1.3.2-ultimate/sdrpp-ultimate-windows-x64.zip) *(unzip & run `sdrpp.exe`; Uni Twente WebSDR auto-uses Microsoft Edge or Google Chrome)*
+> - **Linux x86_64:** [`sdrpp-ultimate-linux-x86_64.tar.gz` (`v1.3.2-ultimate`)](https://github.com/echo3x3e/SDRPlusPlus/releases/download/v1.3.2-ultimate/sdrpp-ultimate-linux-x86_64.tar.gz) · [All Release Assets](https://github.com/echo3x3e/SDRPlusPlus/releases/tag/v1.3.2-ultimate)
 >
 > Upstream repository: [AlexandreRouma/SDRPlusPlus](https://github.com/AlexandreRouma/SDRPlusPlus) | Themes-only branch (strict `IMGUI_COL_IDS`): [`themes-hardware-and-studio`](https://github.com/echo3x3e/SDRPlusPlus/tree/themes-hardware-and-studio)
 
@@ -76,9 +78,9 @@ GitHub currently requires an account for the files to be downloadable so make su
 
 ## Windows
 
-Download the latest release from [the Releases page](https://github.com/AlexandreRouma/SDRPlusPlus/releases) and extract to the directory of your choice.
+Download [`sdrpp-ultimate-windows-x64.zip`](https://github.com/echo3x3e/SDRPlusPlus/releases/download/v1.3.2-ultimate/sdrpp-ultimate-windows-x64.zip) from [the Releases page](https://github.com/echo3x3e/SDRPlusPlus/releases/tag/v1.3.2-ultimate), extract all files (including all `.dll` dependencies and `modules/` / `res/`) to a folder of your choice, and run `sdrpp.exe`. Uni Twente WebSDR (`websdr_source.dll`) is preselected and automatically launches headless Microsoft Edge or Google Chrome on Windows for spectrum, waterfall, and audio.
 
-To create a desktop shortcut, rightclick the exe and select `Send to -> Desktop (create shortcut)`, then, rename the shortcut on the desktop to whatever you want.
+To create a desktop shortcut, rightclick `sdrpp.exe` and select `Send to -> Desktop (create shortcut)`, then, rename the shortcut on the desktop to whatever you want.
 
 ## Linux
 
