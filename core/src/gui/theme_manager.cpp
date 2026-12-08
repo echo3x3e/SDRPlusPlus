@@ -1,9 +1,28 @@
 #include <json.hpp>
 #include <gui/theme_manager.h>
+#include <gui/gui.h>
+#include <gui/colormaps.h>
+#include <gui/style.h>
+#include <core.h>
 #include <imgui_internal.h>
 #include <utils/flog.h>
 #include <filesystem>
 #include <fstream>
+#include <cstdlib>
+
+struct ThemeMetaInfo {
+    std::string category = "software";
+    std::string description = "";
+    std::string preferredColormap = "";
+    std::string meterStyle = "led_bar";
+    float rounding = 2.0f;
+    float borderSize = 1.0f;
+    ImVec4 accent = ImVec4(0.13f, 0.83f, 0.93f, 1.0f);
+};
+
+static std::map<std::string, ThemeMetaInfo> s_themeMeta;
+static std::string s_activeThemeName = "VIP Pro Obsidian";
+static std::string s_activeMeterStyle = "led_bar";
 
 bool ThemeManager::loadThemesFromDir(std::string path) {
     // // TEST JUST TO DUMP THE ORIGINAL THEME
@@ -78,10 +97,18 @@ bool ThemeManager::loadTheme(std::string path) {
         thm.author = data["author"];
     }
 
-    // Iterate through all parameters and check their contents
+    // Load optional design metadata + UI theme parameters
+    ThemeMetaInfo meta;
     std::map<std::string, std::string> params = data;
     for (auto const& [param, val] : params) {
         if (param == "name" || param == "author") { continue; }
+
+        if (param == "category") { meta.category = val; continue; }
+        if (param == "description") { meta.description = val; continue; }
+        if (param == "preferredColormap") { meta.preferredColormap = val; continue; }
+        if (param == "meterStyle") { meta.meterStyle = val; continue; }
+        if (param == "rounding") { meta.rounding = std::clamp((float)std::atof(val.c_str()), 0.0f, 12.0f); continue; }
+        if (param == "borderSize") { meta.borderSize = std::clamp((float)std::atof(val.c_str()), 0.0f, 2.0f); continue; }
 
         // Exception for non-imgu colors
         if (param == "WaterfallBackground" || param == "ClearColor" || param == "FFTHoldColor") {
@@ -100,6 +127,12 @@ bool ThemeManager::loadTheme(std::string path) {
                 flog::error("Theme {0} contains invalid {1} field. Expected hex RGBA color", path, param);
                 return false;
             }
+            if (param == "CheckMark" || param == "PlotLines") {
+                uint8_t c[4];
+                if (decodeRGBA(val, c)) {
+                    meta.accent = ImVec4(c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f, 1.0f);
+                }
+            }
             isValid = true;
         }
 
@@ -109,6 +142,8 @@ bool ThemeManager::loadTheme(std::string path) {
         }
     }
 
+    if (meta.category.empty()) { meta.category = "software"; }
+    s_themeMeta[name] = meta;
     thm.data = data;
     themes[name] = thm;
 
@@ -125,12 +160,21 @@ bool ThemeManager::applyTheme(std::string name) {
 
     auto& style = ImGui::GetStyle();
 
+    ThemeMetaInfo meta;
+    if (s_themeMeta.find(name) != s_themeMeta.end()) {
+        meta = s_themeMeta[name];
+    }
+    s_activeThemeName = name;
+    s_activeMeterStyle = meta.meterStyle;
+
+    float r = meta.rounding * style::uiScale;
     style.WindowRounding = 0.0f;
-    style.ChildRounding = 0.0f;
-    style.FrameRounding = 0.0f;
-    style.GrabRounding = 0.0f;
-    style.PopupRounding = 0.0f;
-    style.ScrollbarRounding = 0.0f;
+    style.ChildRounding = r;
+    style.FrameRounding = r;
+    style.GrabRounding = std::min(r, 4.0f * style::uiScale);
+    style.PopupRounding = r;
+    style.ScrollbarRounding = r;
+    style.FrameBorderSize = meta.borderSize;
 
     ImVec4* colors = style.Colors;
     Theme thm = themes[name];
@@ -138,7 +182,11 @@ bool ThemeManager::applyTheme(std::string name) {
     uint8_t ret[4];
     std::map<std::string, std::string> params = thm.data;
     for (auto const& [param, val] : params) {
-        if (param == "name" || param == "author") { continue; }
+        if (param == "name" || param == "author" || param == "category" ||
+            param == "description" || param == "preferredColormap" ||
+            param == "meterStyle" || param == "rounding" || param == "borderSize") {
+            continue;
+        }
 
         if (param == "WaterfallBackground") {
             decodeRGBA(val, ret);
@@ -166,6 +214,14 @@ bool ThemeManager::applyTheme(std::string name) {
         }
     }
 
+    if (!meta.preferredColormap.empty() && colormaps::maps.count(meta.preferredColormap) > 0) {
+        colormaps::Map cm = colormaps::maps[meta.preferredColormap];
+        gui::waterfall.updatePalletteFromArray(cm.map, cm.entryCount);
+        core::configManager.acquire();
+        core::configManager.conf["colorMap"] = meta.preferredColormap;
+        core::configManager.release(true);
+    }
+
     return true;
 }
 
@@ -184,6 +240,29 @@ std::vector<std::string> ThemeManager::getThemeNames() {
     std::vector<std::string> names;
     for (auto [name, theme] : themes) { names.push_back(name); }
     return names;
+}
+
+std::string ThemeManager::getActiveThemeName() {
+    return s_activeThemeName;
+}
+
+std::string ThemeManager::getActiveMeterStyle() {
+    return s_activeMeterStyle;
+}
+
+std::string ThemeManager::getThemeCategory(const std::string& name) {
+    auto it = s_themeMeta.find(name);
+    return (it != s_themeMeta.end()) ? it->second.category : "software";
+}
+
+std::string ThemeManager::getThemeDescription(const std::string& name) {
+    auto it = s_themeMeta.find(name);
+    return (it != s_themeMeta.end()) ? it->second.description : "";
+}
+
+ImVec4 ThemeManager::getThemeAccent(const std::string& name) {
+    auto it = s_themeMeta.find(name);
+    return (it != s_themeMeta.end()) ? it->second.accent : ImVec4(0.13f, 0.83f, 0.93f, 1.0f);
 }
 
 std::map<std::string, int> ThemeManager::IMGUI_COL_IDS = {

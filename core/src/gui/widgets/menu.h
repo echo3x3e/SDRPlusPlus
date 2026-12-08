@@ -25,6 +25,10 @@ public:
     void removeEntry(std::string name);
     bool draw(bool updateStates);
 
+    static int getActiveTab();
+    static void setActiveTab(int tab);
+    static void focusEntry(std::string name);
+
     std::vector<MenuOption_t> order;
 
     bool locked = false;

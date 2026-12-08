@@ -4,6 +4,11 @@
 #include <gui/style.h>
 #include <signal_path/signal_path.h>
 #include <chrono>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <vector>
+#include <string>
 
 SDRPP_MOD_INFO{
     /* Name:            */ "scanner",
@@ -43,8 +48,29 @@ private:
     static void menuHandler(void* ctx) {
         ScannerModule* _this = (ScannerModule*)ctx;
         float menuWidth = ImGui::GetContentRegionAvail().x;
-        
+        float gap = ImGui::GetStyle().ItemSpacing.x;
+
+        // 1-Click Band Scan Presets
+        struct ScanPreset { const char* label; double start; double stop; double step; };
+        static const ScanPreset kScanPresets[] = {
+            { "UKW",     87500000.0,  108000000.0, 100000.0 },
+            { "Flugfunk",118000000.0, 137000000.0, 25000.0 },
+            { "2m Rel",  145600000.0, 145800000.0, 12500.0 },
+            { "PMR446",  446006250.0, 446193750.0, 12500.0 },
+            { "70cm",    438000000.0, 439500000.0, 12500.0 },
+            { "CB 27M",  26965000.0,  27405000.0,  10000.0 },
+        };
         if (_this->running) { ImGui::BeginDisabled(); }
+        float pBtnW = std::floor((menuWidth - gap * 2.0f) / 3.0f);
+        for (int p = 0; p < 6; p++) {
+            if (p % 3 != 0) { ImGui::SameLine(); }
+            if (ImGui::Button((std::string(kScanPresets[p].label) + "##_scn_pre_" + std::to_string(p)).c_str(), ImVec2(pBtnW, 0))) {
+                _this->startFreq = kScanPresets[p].start;
+                _this->stopFreq  = kScanPresets[p].stop;
+                _this->interval  = kScanPresets[p].step;
+                _this->current   = kScanPresets[p].start;
+            }
+        }
         ImGui::LeftLabel("Start");
         ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
         if (ImGui::InputDouble("##start_freq_scanner", &_this->startFreq, 100.0, 100000.0, "%0.0f")) {
@@ -77,9 +103,11 @@ private:
         }
         if (_this->running) { ImGui::EndDisabled(); }
 
-        ImGui::LeftLabel("Level");
+        ImGui::LeftLabel("Schwelle");
         ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-        ImGui::SliderFloat("##scanner_level", &_this->level, -150.0, 0.0);
+        ImGui::SliderFloat("##scanner_level", &_this->level, -150.0, 0.0, "%.1f dB");
+
+        ImGui::Checkbox("Auto-Mute beim Suchen##_scn_amute", &_this->autoMuteWhileSeeking);
 
         ImGui::BeginTable(("scanner_bottom_btn_table" + _this->name).c_str(), 2);
         ImGui::TableNextRow();
@@ -99,26 +127,67 @@ private:
         }
         ImGui::EndTable();
 
+        // Lockout controls
+        {
+            float halfW = std::floor((menuWidth - gap) * 0.5f);
+            if (ImGui::Button("Frequenz sperren##_scn_lock", ImVec2(halfW, 0))) {
+                std::lock_guard<std::mutex> lck(_this->scanMtx);
+                double f = _this->current;
+                _this->lockouts.push_back(f);
+                _this->receiving = false;
+            }
+            ImGui::SameLine();
+            char clrBuf[48];
+            snprintf(clrBuf, sizeof(clrBuf), "Sperren leeren (%zu)##_scn_clrlk", _this->lockouts.size());
+            if (ImGui::Button(clrBuf, ImVec2(halfW, 0))) {
+                std::lock_guard<std::mutex> lck(_this->scanMtx);
+                _this->lockouts.clear();
+            }
+        }
+
         if (!_this->running) {
             if (ImGui::Button("Start##scanner_start", ImVec2(menuWidth, 0))) {
                 _this->start();
             }
-            ImGui::Text("Status: Idle");
+            ImGui::TextDisabled("Status: Bereit");
         }
         else {
             if (ImGui::Button("Stop##scanner_start", ImVec2(menuWidth, 0))) {
                 _this->stop();
             }
             if (_this->receiving) {
-                ImGui::TextColored(ImVec4(0, 1, 0, 1), "Status: Receiving");
+                ImGui::TextColored(ImVec4(0.18f, 0.90f, 0.62f, 1.0f), "Status: Empfang (%.4f MHz)", _this->current / 1e6);
             }
             else if (_this->tuning) {
-                ImGui::TextColored(ImVec4(0, 1, 1, 1), "Status: Tuning");
+                ImGui::TextColored(ImVec4(0.22f, 0.78f, 0.96f, 1.0f), "Status: Abstimmen...");
             }
             else {
-                ImGui::TextColored(ImVec4(1, 1, 0, 1), "Status: Scanning");
+                ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.15f, 1.0f), "Status: Suche (%.4f MHz)", _this->current / 1e6);
             }
         }
+
+        // Treffer-Protokoll (Hit Log)
+        ImGui::Separator();
+        std::vector<HitEntry> hitsCopy;
+        {
+            std::lock_guard<std::mutex> lck(_this->scanMtx);
+            hitsCopy = _this->hitLog;
+        }
+        ImGui::Text("Treffer-Protokoll (%zu):", hitsCopy.size());
+        ImGui::BeginChild("##_scn_hitlog", ImVec2(menuWidth, 90.0f * style::uiScale), true);
+        for (int i = (int)hitsCopy.size() - 1; i >= 0; i--) {
+            char row[64];
+            snprintf(row, sizeof(row), "%.4f MHz  (%.1f dB)##_scn_hit_%d", hitsCopy[i].freqHz / 1e6, hitsCopy[i].peakDb, i);
+            if (ImGui::Selectable(row)) {
+                if (!gui::waterfall.selectedVFO.empty()) {
+                    tuner::normalTuning(gui::waterfall.selectedVFO, hitsCopy[i].freqHz);
+                }
+            }
+        }
+        if (hitsCopy.empty()) {
+            ImGui::TextDisabled("Noch keine Signaltreffer aufgezeichnet");
+        }
+        ImGui::EndChild();
     }
 
     void start() {
@@ -133,6 +202,39 @@ private:
         running = false;
         if (workerThread.joinable()) {
             workerThread.join();
+        }
+        if (autoMutedActive && !gui::waterfall.selectedVFO.empty()) {
+            sigpath::sinkManager.setStreamMuted(gui::waterfall.selectedVFO, false);
+            autoMutedActive = false;
+        }
+    }
+
+    bool isLockedOut(double freqHz) {
+        for (double f : lockouts) {
+            if (std::fabs(freqHz - f) <= 5000.0) { return true; }
+        }
+        return false;
+    }
+
+    void recordHit(double freqHz, float peakDb) {
+        if (!hitLog.empty() && std::fabs(hitLog.back().freqHz - freqHz) < 5000.0) {
+            hitLog.back().peakDb = std::max(hitLog.back().peakDb, peakDb);
+            return;
+        }
+        hitLog.push_back({ freqHz, peakDb });
+        if (hitLog.size() > 16) {
+            hitLog.erase(hitLog.begin());
+        }
+    }
+
+    void syncAutoMute(bool wantMute) {
+        if (gui::waterfall.selectedVFO.empty()) { return; }
+        if (wantMute && !autoMutedActive) {
+            sigpath::sinkManager.setStreamMuted(gui::waterfall.selectedVFO, true);
+            autoMutedActive = true;
+        } else if (!wantMute && autoMutedActive) {
+            sigpath::sinkManager.setStreamMuted(gui::waterfall.selectedVFO, false);
+            autoMutedActive = false;
         }
     }
 
@@ -175,18 +277,17 @@ private:
                 double vfoWidth = sigpath::vfoManager.getBandwidth(gui::waterfall.selectedVFO);
 
                 if (receiving) {
-                    flog::warn("Receiving");
-                
+                    syncAutoMute(false);
                     float maxLevel = getMaxLevel(data, current, vfoWidth, dataWidth, wfStart, wfWidth);
-                    if (maxLevel >= level) {
+                    if (maxLevel >= level && !isLockedOut(current)) {
                         lastSignalTime = now;
                     }
-                    else if ((std::chrono::duration_cast<std::chrono::milliseconds>(now - lastSignalTime)).count() > lingerTime) {
+                    else if (isLockedOut(current) || (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastSignalTime)).count() > lingerTime) {
                         receiving = false;
                     }
                 }
                 else {
-                    flog::warn("Seeking signal");
+                    if (autoMuteWhileSeeking) { syncAutoMute(true); }
                     double bottomLimit = current;
                     double topLimit = current;
                     
@@ -243,12 +344,14 @@ private:
             if (freq < bottomLimit) { bottomLimit = freq; }
             if (freq > topLimit) { topLimit = freq; }
             
-            // Check signal level
+            // Check signal level (skip locked frequencies)
+            if (isLockedOut(freq)) { continue; }
             float maxLevel = getMaxLevel(data, freq, vfoWidth * (passbandRatio * 0.01f), dataWidth, wfStart, wfWidth);
             if (maxLevel >= level) {
                 found = true;
                 receiving = true;
                 current = freq;
+                recordHit(freq, maxLevel);
                 break;
             }
         }
@@ -288,6 +391,12 @@ private:
     std::chrono::time_point<std::chrono::high_resolution_clock> lastTuneTime;
     std::thread workerThread;
     std::mutex scanMtx;
+
+    struct HitEntry { double freqHz; float peakDb; };
+    bool autoMuteWhileSeeking = true;
+    bool autoMutedActive = false;
+    std::vector<double> lockouts;
+    std::vector<HitEntry> hitLog;
 };
 
 MOD_EXPORT void _INIT_() {

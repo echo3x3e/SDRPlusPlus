@@ -28,6 +28,9 @@ public:
     void setPlayState(bool _playing);
     bool isPlaying();
 
+    static void setDockedTopPanel(void (*drawFn)(float availW, void* ctx), void* ctx);
+    static void clearDockedTopPanel(void* ctx);
+
     bool lockWaterfallControls = false;
     bool playButtonLocked = false;
 

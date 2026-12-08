@@ -215,6 +215,16 @@ void SinkManager::unbindStream(std::string name, dsp::stream<dsp::stereo_t>* str
     streams[name]->unbindStream(stream);
 }
 
+void SinkManager::setStreamMuted(std::string name, bool muted) {
+    if (streams.find(name) == streams.end()) { return; }
+    streams[name]->volumeAjust.setMuted(muted);
+}
+
+bool SinkManager::isStreamMuted(std::string name) {
+    if (streams.find(name) == streams.end()) { return false; }
+    return streams[name]->volumeAjust.getMuted();
+}
+
 void SinkManager::setStreamSink(std::string name, std::string providerName) {
     if (streams.find(name) == streams.end()) {
         flog::error("Cannot set sink for stream '{0}'. Stream doesn't exist", name);

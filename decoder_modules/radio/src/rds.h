@@ -214,6 +214,7 @@ namespace rds {
     class Decoder {
     public:
         void process(uint8_t* symbols, int count);
+        void reset();
 
         bool piCodeValid() { std::lock_guard<std::mutex> lck(blockAMtx); return blockAValid(); }
         uint16_t getPICode() { std::lock_guard<std::mutex> lck(blockAMtx); return piCode; }

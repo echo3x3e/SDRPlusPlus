@@ -113,6 +113,18 @@ namespace sourcemenu {
         sigpath::sourceManager.selectSource(name);
     }
 
+    std::string getSelectedSource() {
+        return selectedSource;
+    }
+
+    void selectSourceByName(const std::string& name) {
+        if (!sources.valueExists(name)) { return; }
+        selectSource(name);
+        core::configManager.acquire();
+        core::configManager.conf["source"] = name;
+        core::configManager.release(true);
+    }
+
     void onSourcesChanged(std::string name, void* ctx) {
         // Update the source list
         refreshSources();
@@ -301,78 +313,81 @@ namespace sourcemenu {
 
         sigpath::sourceManager.showSelectedMenu();
 
-        if (ImGui::Checkbox("IQ Correction##_sdrpp_iq_corr", &iqCorrection)) {
-            sigpath::iqFrontEnd.setDCBlocking(iqCorrection);
-            core::configManager.acquire();
-            core::configManager.conf["iqCorrection"] = iqCorrection;
-            core::configManager.release(true);
-        }
-
-        if (ImGui::Checkbox("Invert IQ##_sdrpp_inv_iq", &invertIQ)) {
-            sigpath::iqFrontEnd.setInvertIQ(invertIQ);
-            core::configManager.acquire();
-            core::configManager.conf["invertIQ"] = invertIQ;
-            core::configManager.release(true);
-        }
-
-        ImGui::LeftLabel("Offset mode");
-        ImGui::SetNextItemWidth(itemWidth - ImGui::GetCursorPosX() - 2.0f*(lineHeight + 1.5f*spacing));
-        if (ImGui::Combo("##_sdrpp_offset", &offsetId, offsets.txt)) {
-            selectOffsetById(offsetId);
-            core::configManager.acquire();
-            core::configManager.conf["selectedOffset"] = offsets.key(offsetId);
-            core::configManager.release(true);
-        }
-        ImGui::SameLine();
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() - spacing);
-        if (offsetId < OFFSET_ID_CUSTOM_BASE) { ImGui::BeginDisabled(); }
-        if (ImGui::Button("-##_sdrpp_offset_del_", ImVec2(lineHeight + 0.5f*spacing, 0))) {
-            delOffsetName = selectedOffset;
-            showDelOffsetDialog = true;
-        }
-        if (offsetId < OFFSET_ID_CUSTOM_BASE) { ImGui::EndDisabled(); }
-        ImGui::SameLine();
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() - spacing);
-        if (ImGui::Button("+##_sdrpp_offset_add_", ImVec2(lineHeight + 0.5f*spacing, 0))) {
-            strcpy(newOffsetName, "New Offset");
-            showAddOffsetDialog = true;
-        }
-
-        // Offset delete confirmation
-        if (ImGui::GenericDialog("sdrpp_del_offset_confirm", showDelOffsetDialog, GENERIC_DIALOG_BUTTONS_YES_NO, []() {
-            ImGui::Text("Deleting offset named \"%s\". Are you sure?", delOffsetName.c_str());
-        }) == GENERIC_DIALOG_BUTTON_YES) {
-            delOffset(delOffsetName);
-        }
-
-        // Offset add diaglog
-        if (showAddOffsetDialog) { showAddOffsetDialog = addOffsetDialog(); }
-
-        ImGui::LeftLabel("Offset");
-        ImGui::FillWidth();
-        if (offsetId == OFFSET_ID_MANUAL) {
-            if (ImGui::InputDouble("##freq_offset", &manualOffset, 1.0, 100.0)) {
-                updateOffset();
+        if (ImGui::TreeNode("Erweitert (IQ / Versatz / Dezim.)##_sdrpp_src_adv")) {
+            if (ImGui::Checkbox("IQ Correction##_sdrpp_iq_corr", &iqCorrection)) {
+                sigpath::iqFrontEnd.setDCBlocking(iqCorrection);
                 core::configManager.acquire();
-                core::configManager.conf["manualOffset"] = manualOffset;
+                core::configManager.conf["iqCorrection"] = iqCorrection;
                 core::configManager.release(true);
             }
-        }
-        else {
-            style::beginDisabled();
-            ImGui::InputDouble("##freq_offset", &effectiveOffset, 1.0, 100.0);
-            style::endDisabled();
-        }
 
-        if (running) { style::beginDisabled(); }
-        ImGui::LeftLabel("Decimation");
-        ImGui::FillWidth();
-        if (ImGui::Combo("##source_decim", &decimId, decimations.txt)) {
-            sigpath::iqFrontEnd.setDecimation(decimations.value(decimId));
-            core::configManager.acquire();
-            core::configManager.conf["decimation"] = decimations.key(decimId);
-            core::configManager.release(true);
+            if (ImGui::Checkbox("Invert IQ##_sdrpp_inv_iq", &invertIQ)) {
+                sigpath::iqFrontEnd.setInvertIQ(invertIQ);
+                core::configManager.acquire();
+                core::configManager.conf["invertIQ"] = invertIQ;
+                core::configManager.release(true);
+            }
+
+            ImGui::LeftLabel("Offset mode");
+            ImGui::SetNextItemWidth(std::max(80.0f, itemWidth - ImGui::GetCursorPosX() - 2.0f * (lineHeight + 1.5f * spacing)));
+            if (ImGui::Combo("##_sdrpp_offset", &offsetId, offsets.txt)) {
+                selectOffsetById(offsetId);
+                core::configManager.acquire();
+                core::configManager.conf["selectedOffset"] = offsets.key(offsetId);
+                core::configManager.release(true);
+            }
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() - spacing);
+            if (offsetId < OFFSET_ID_CUSTOM_BASE) { ImGui::BeginDisabled(); }
+            if (ImGui::Button("-##_sdrpp_offset_del_", ImVec2(lineHeight + 0.5f * spacing, 0))) {
+                delOffsetName = selectedOffset;
+                showDelOffsetDialog = true;
+            }
+            if (offsetId < OFFSET_ID_CUSTOM_BASE) { ImGui::EndDisabled(); }
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() - spacing);
+            if (ImGui::Button("+##_sdrpp_offset_add_", ImVec2(lineHeight + 0.5f * spacing, 0))) {
+                strcpy(newOffsetName, "New Offset");
+                showAddOffsetDialog = true;
+            }
+
+            // Offset delete confirmation
+            if (ImGui::GenericDialog("sdrpp_del_offset_confirm", showDelOffsetDialog, GENERIC_DIALOG_BUTTONS_YES_NO, []() {
+                ImGui::Text("Deleting offset named \"%s\". Are you sure?", delOffsetName.c_str());
+            }) == GENERIC_DIALOG_BUTTON_YES) {
+                delOffset(delOffsetName);
+            }
+
+            // Offset add diaglog
+            if (showAddOffsetDialog) { showAddOffsetDialog = addOffsetDialog(); }
+
+            ImGui::LeftLabel("Offset");
+            ImGui::FillWidth();
+            if (offsetId == OFFSET_ID_MANUAL) {
+                if (ImGui::InputDouble("##freq_offset", &manualOffset, 1.0, 100.0)) {
+                    updateOffset();
+                    core::configManager.acquire();
+                    core::configManager.conf["manualOffset"] = manualOffset;
+                    core::configManager.release(true);
+                }
+            }
+            else {
+                style::beginDisabled();
+                ImGui::InputDouble("##freq_offset", &effectiveOffset, 1.0, 100.0);
+                style::endDisabled();
+            }
+
+            if (running) { style::beginDisabled(); }
+            ImGui::LeftLabel("Decimation");
+            ImGui::FillWidth();
+            if (ImGui::Combo("##source_decim", &decimId, decimations.txt)) {
+                sigpath::iqFrontEnd.setDecimation(decimations.value(decimId));
+                core::configManager.acquire();
+                core::configManager.conf["decimation"] = decimations.key(decimId);
+                core::configManager.release(true);
+            }
+            if (running) { style::endDisabled(); }
+            ImGui::TreePop();
         }
-        if (running) { style::endDisabled(); }
     }
 }

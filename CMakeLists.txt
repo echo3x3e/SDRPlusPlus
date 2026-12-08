@@ -47,6 +47,7 @@ option(OPT_BUILD_PORTAUDIO_SINK "Build PortAudio Sink Module (Dependencies: port
 
 # Decoders
 option(OPT_BUILD_ATV_DECODER "Build ATV decoder (no dependencies required)" ON)
+option(OPT_BUILD_CW_DECODER "Build live CW Morse decoder (no dependencies required)" ON)
 option(OPT_BUILD_DAB_DECODER "Build the DAB/DAB+ decoder (no dependencies required)" OFF)
 option(OPT_BUILD_FALCON9_DECODER "Build the falcon9 live decoder (Dependencies: ffplay)" OFF)
 option(OPT_BUILD_KG_SSTV_DECODER "Build the KG SSTV (KG-STV) decoder module (no dependencies required)" OFF)
@@ -67,6 +68,7 @@ option(OPT_BUILD_RIGCTL_CLIENT "Rigctl client to make SDR++ act as a panadapter"
 option(OPT_BUILD_RIGCTL_SERVER "Rigctl backend for controlling SDR++ with software like gpredict" ON)
 option(OPT_BUILD_SCANNER "Frequency scanner" ON)
 option(OPT_BUILD_SCHEDULER "Build the scheduler" OFF)
+option(OPT_BUILD_AGENT_CONTROL "Build HTTP/JSON telemetry and control bridge" ON)
 
 # Other options
 option(USE_INTERNAL_LIBCORRECT "Use an internal version of libcorrect" ON)
@@ -184,6 +186,9 @@ if (OPT_BUILD_NETWORK_SOURCE)
 add_subdirectory("source_modules/network_source")
 endif (OPT_BUILD_NETWORK_SOURCE)
 
+add_subdirectory("source_modules/kiwisdr_source")
+add_subdirectory("source_modules/websdr_source")
+
 if (OPT_BUILD_PERSEUS_SOURCE)
 add_subdirectory("source_modules/perseus_source")
 endif (OPT_BUILD_PERSEUS_SOURCE)
@@ -268,6 +273,10 @@ if (OPT_BUILD_ATV_DECODER)
 add_subdirectory("decoder_modules/atv_decoder")
 endif (OPT_BUILD_ATV_DECODER)
 
+if (OPT_BUILD_CW_DECODER)
+add_subdirectory("decoder_modules/cw_decoder")
+endif (OPT_BUILD_CW_DECODER)
+
 if (OPT_BUILD_DAB_DECODER)
 add_subdirectory("decoder_modules/dab_decoder")
 endif (OPT_BUILD_DAB_DECODER)
@@ -341,6 +350,12 @@ endif (OPT_BUILD_SCANNER)
 if (OPT_BUILD_SCHEDULER)
 add_subdirectory("misc_modules/scheduler")
 endif (OPT_BUILD_SCHEDULER)
+
+if (OPT_BUILD_AGENT_CONTROL)
+add_subdirectory("misc_modules/agent_control")
+endif (OPT_BUILD_AGENT_CONTROL)
+
+add_subdirectory("misc_modules/vip_workbench")
 
 if (MSVC)
     add_executable(sdrpp "src/main.cpp" "win32/resources.rc")

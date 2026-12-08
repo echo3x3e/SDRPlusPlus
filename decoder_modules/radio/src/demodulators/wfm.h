@@ -2,7 +2,9 @@
 #include "../demod.h"
 #include <dsp/demod/broadcast_fm.h>
 #include "../rds_demod.h"
+#include <gui/gui.h>
 #include <gui/widgets/symbol_diagram.h>
+#include <cmath>
 #include <fstream>
 #include <rds.h>
 
@@ -294,6 +296,61 @@ namespace demod {
             _rdsInfo = enabled;
         }
 
+        bool getStereo() const { return _stereo; }
+        bool getLowPass() const { return _lowPass; }
+        bool getRDSEnabled() const { return _rds; }
+        bool getRDSInfo() const { return _rdsInfo; }
+        bool getRDSIncremental() const { return _rdsIncremental; }
+        std::string getRDSRegionKey() { return rdsRegions.key(rdsRegionId); }
+
+        void setLowPass(bool lowPass) {
+            _lowPass = lowPass;
+            demod.setLowPass(_lowPass);
+            _config->acquire();
+            _config->conf[name][getName()]["lowPass"] = _lowPass;
+            _config->release(true);
+        }
+
+        void setRDS(bool enabled) {
+            _rds = enabled;
+            demod.setRDSOut(_rds);
+            _config->acquire();
+            _config->conf[name][getName()]["rds"] = _rds;
+            _config->release(true);
+        }
+
+        void setRDSRegionKey(const std::string& region) {
+            if (!rdsRegions.keyExists(region)) { return; }
+            rdsRegionId = rdsRegions.keyId(region);
+            rdsRegion = rdsRegions.value(rdsRegionId);
+            _config->acquire();
+            _config->conf[name][getName()]["rdsRegion"] = region;
+            _config->release(true);
+        }
+
+        void resetRDS() {
+            rdsDemod.reset();
+            rdsDecode.reset();
+        }
+
+        void getRDSStatus(bool& piValid, uint16_t& pi, bool& psValid, std::string& ps,
+                          bool& rtValid, std::string& rt, bool& ptyValid, int& pty, std::string& ptyName) {
+            piValid = rdsDecode.piCodeValid();
+            pi = piValid ? rdsDecode.getPICode() : 0;
+            psValid = rdsDecode.PSNameValid();
+            ps = psValid ? rdsDecode.getPSName(_rdsIncremental) : "";
+            rtValid = rdsDecode.radioTextValid();
+            rt = rtValid ? rdsDecode.getRadioText(_rdsIncremental) : "";
+            ptyValid = rdsDecode.programTypeValid();
+            if (ptyValid) {
+                pty = (int)rdsDecode.getProgramType();
+                ptyName = (rdsRegion == RDS_REGION_NORTH_AMERICA) ? rds::PROGRAM_TYPE_US_TO_STR[pty] : rds::PROGRAM_TYPE_EU_TO_STR[pty];
+            } else {
+                pty = -1;
+                ptyName = "";
+            }
+        }
+
     private:
         static void rdsHandler(uint8_t* data, int count, void* ctx) {
             WFM* _this = (WFM*)ctx;
@@ -309,6 +366,15 @@ namespace demod {
 
         static void fftRedraw(ImGui::WaterFall::FFTRedrawArgs args, void* ctx) {
             WFM* _this = (WFM*)ctx;
+            // Reset RDS state immediately when tuned frequency shifts > 20 kHz
+            auto vfoIt = gui::waterfall.vfos.find(_this->name);
+            if (vfoIt != gui::waterfall.vfos.end()) {
+                double curFreq = gui::waterfall.getCenterFrequency() + vfoIt->second->generalOffset;
+                if (_this->lastTunedFreqHz > 0.0 && std::abs(curFreq - _this->lastTunedFreqHz) > 20000.0) {
+                    _this->resetRDS();
+                }
+                _this->lastTunedFreqHz = curFreq;
+            }
             if (!_this->_rds) { return; }
 
             // Generate string depending on RDS mode
@@ -365,6 +431,7 @@ namespace demod {
         bool _rds = false;
         bool _rdsInfo = false;
         bool _rdsIncremental = true;
+        double lastTunedFreqHz = -1.0;
         float muGain = 0.01;
         float omegaGain = (0.01*0.01)/4.0;
 

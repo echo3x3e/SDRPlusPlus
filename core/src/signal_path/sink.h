@@ -100,6 +100,8 @@ public:
     float getStreamSampleRate(std::string name);
 
     void setStreamSink(std::string name, std::string providerName);
+    void setStreamMuted(std::string name, bool muted);
+    bool isStreamMuted(std::string name);
 
     void showVolumeSlider(std::string name, std::string prefix, float width, float btnHeight = -1.0f, int btnBorder = 0, bool sameLine = false);
 

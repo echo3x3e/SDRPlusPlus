@@ -13,6 +13,7 @@
 #include <dsp/routing/stream_link.h>
 #include <zstd.h>
 #include <chrono>
+#include <json.hpp>
 
 #define PROTOCOL_TIMEOUT_MS             10000
 
@@ -42,7 +43,7 @@ namespace server {
 
             // Wait for waiter to handle the request
             {
-                std::unique_lock lck(readyMtx);
+                std::unique_lock lck(handledMtx);
                 handledCnd.wait(lck, [=](){ return dataHandled; });
             }
         }
@@ -96,6 +97,9 @@ namespace server {
         void close();
         bool isOpen();
 
+        nlohmann::json getUIJson();
+        bool setUIWidget(const std::string& idOrMatch, const nlohmann::json& value, std::string& err);
+
         int bytes = 0;
         bool serverBusy = false;
 
@@ -111,6 +115,8 @@ namespace server {
         PacketWaiter* awaitCommandAck(Command cmd);
         void commandAckHandled(PacketWaiter* waiter);
         std::map<PacketWaiter*, Command> commandAckWaiters;
+        std::mutex waitersMtx;
+        std::recursive_mutex cmdMtx;
 
         static void dHandler(dsp::complex_t *data, int count, void *ctx);
 
@@ -140,6 +146,10 @@ namespace server {
         ZSTD_DCtx* dctx;
 
         std::thread workerThread;
+
+        std::mutex initSrMtx;
+        std::condition_variable initSrCnd;
+        bool initSrReceived = false;
 
         double currentSampleRate = 1000000.0;
     };

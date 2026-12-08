@@ -8,6 +8,7 @@
 #include <dsp/chain.h>
 #include <dsp/noise_reduction/noise_blanker.h>
 #include <dsp/noise_reduction/fm_if.h>
+#include <dsp/noise_reduction/audio_dnr.h>
 #include <dsp/noise_reduction/power_squelch.h>
 #include <dsp/noise_reduction/ctcss_squelch.h>
 #include <dsp/multirate/rational_resampler.h>
@@ -74,6 +75,15 @@ public:
             created = true;
         }
         selectedDemodID = config.conf[name]["selectedDemodId"];
+        if (config.conf[name].contains("dnrLevel")) {
+            dnrLevel = std::clamp<int>(config.conf[name]["dnrLevel"], 0, 3);
+        }
+        if (config.conf[name].contains("audioAutoNotch")) {
+            audioAutoNotch = config.conf[name]["audioAutoNotch"];
+        }
+        if (config.conf[name].contains("eqMode")) {
+            eqMode = std::clamp<int>(config.conf[name]["eqMode"], 0, 2);
+        }
         config.release(created);
 
         // Initialize the VFO
@@ -103,11 +113,16 @@ public:
         hpTaps = dsp::taps::highPass(300.0, 100.0, 48000.0);
         hpf.init(NULL, hpTaps);
         deemp.init(NULL, 50e-6, 48000.0);
+        audioDnr.init(NULL, audioSampleRate);
+        audioDnr.setDnrLevel(dnrLevel);
+        audioDnr.setAutoNotch(audioAutoNotch);
+        audioDnr.setEqMode(eqMode);
 
         afChain.addBlock(&ctcss, false);
         afChain.addBlock(&resamp, true);
         afChain.addBlock(&hpf, false);
         afChain.addBlock(&deemp, false);
+        afChain.addBlock(&audioDnr, true);
 
         // Initialize the sink
         srChangeHandler.ctx = this;
@@ -321,6 +336,34 @@ private:
 
         // Demodulator specific menu
         _this->selectedDemod->showMenu();
+
+        // Fork-Enhanced Audio DSP (DNR + Auto-Notch + Voice/CW EQ)
+        ImGui::Separator();
+        ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), "Audio-DSP (Sprache & DX):");
+        ImGui::LeftLabel("Rauschfilter (DNR)");
+        ImGui::FillWidth();
+        const char* dnrItems[] = { "Aus", "Sanft", "Mittel", "Stark" };
+        if (ImGui::Combo(("##_radio_dnr_" + _this->name).c_str(), &_this->dnrLevel, dnrItems, 4)) {
+            _this->audioDnr.setDnrLevel(_this->dnrLevel);
+            config.acquire();
+            config.conf[_this->name]["dnrLevel"] = _this->dnrLevel;
+            config.release(true);
+        }
+        if (ImGui::Checkbox(("Auto-Notch (Pfeifton-Filter)##_radio_an_" + _this->name).c_str(), &_this->audioAutoNotch)) {
+            _this->audioDnr.setAutoNotch(_this->audioAutoNotch);
+            config.acquire();
+            config.conf[_this->name]["audioAutoNotch"] = _this->audioAutoNotch;
+            config.release(true);
+        }
+        ImGui::LeftLabel("Klang-EQ");
+        ImGui::FillWidth();
+        const char* eqItems[] = { "Linear (Aus)", "Sprache (300-2.8k)", "CW Peak (700 Hz)" };
+        if (ImGui::Combo(("##_radio_eq_" + _this->name).c_str(), &_this->eqMode, eqItems, 3)) {
+            _this->audioDnr.setEqMode(_this->eqMode);
+            config.acquire();
+            config.conf[_this->name]["eqMode"] = _this->eqMode;
+            config.release(true);
+        }
 
         // Display the squelch diagnostics
         switch (_this->squelchModes[_this->squelchModeId]) {
@@ -599,6 +642,7 @@ private:
 
         // Configure deemphasis sample rate
         deemp.setSamplerate(audioSampleRate);
+        audioDnr.setSampleRate(audioSampleRate);
 
         afChain.start();
     }
@@ -833,6 +877,103 @@ private:
             bool* _in = (bool*)in;
             _this->setHighPass(*_in);
         }
+        else if (code == RADIO_IFACE_CMD_GET_STATUS_JSON && out) {
+            std::string* _out = (std::string*)out;
+            static const char* demodNames[] = { "NFM", "WFM", "AM", "DSB", "USB", "CW", "LSB", "RAW" };
+            json st;
+            st["enabled"] = _this->enabled;
+            st["demod_id"] = _this->selectedDemodID;
+            st["demod"] = (_this->selectedDemodID >= 0 && _this->selectedDemodID < _RADIO_DEMOD_COUNT) ? demodNames[_this->selectedDemodID] : "UNKNOWN";
+            st["bandwidth"] = _this->bandwidth;
+            st["snap_interval"] = _this->snapInterval;
+            st["squelch_mode"] = _this->squelchModes.key(_this->squelchModeId);
+            st["squelch_level"] = _this->squelchLevel;
+            st["deemphasis"] = _this->deempModes.key(_this->deempId);
+            st["fmifnr_enabled"] = _this->FMIFNREnabled;
+            st["high_pass"] = _this->highPass;
+            st["nb_enabled"] = _this->nbEnabled;
+            if (_this->selectedDemodID == RADIO_DEMOD_WFM && _this->selectedDemod) {
+                demod::WFM* wfm = (demod::WFM*)_this->selectedDemod;
+                bool piValid = false, psValid = false, rtValid = false, ptyValid = false;
+                uint16_t pi = 0;
+                int pty = -1;
+                std::string ps, rt, ptyName;
+                wfm->getRDSStatus(piValid, pi, psValid, ps, rtValid, rt, ptyValid, pty, ptyName);
+                char piBuf[16] = "";
+                if (piValid) { snprintf(piBuf, sizeof(piBuf), "0x%04X", pi); }
+                st["stereo"] = wfm->getStereo();
+                st["low_pass"] = wfm->getLowPass();
+                st["rds_enabled"] = wfm->getRDSEnabled();
+                st["rds_info"] = wfm->getRDSInfo();
+                st["rds_region"] = wfm->getRDSRegionKey();
+                st["rds"] = {
+                    {"pi_valid", piValid},
+                    {"pi", piBuf},
+                    {"ps_valid", psValid},
+                    {"ps", ps},
+                    {"rt_valid", rtValid},
+                    {"rt", rt},
+                    {"pty_valid", ptyValid},
+                    {"pty", pty},
+                    {"pty_name", ptyName}
+                };
+            }
+            *_out = st.dump();
+        }
+        else if (code == RADIO_IFACE_CMD_SET_DEEMP && in && _this->enabled) {
+            std::string* key = (std::string*)in;
+            if (_this->deempModes.keyExists(*key)) {
+                int did = _this->deempModes.keyId(*key);
+                _this->setDeemphasisMode(_this->deempModes[did]);
+            }
+        }
+        else if (code == RADIO_IFACE_CMD_SET_FMIFNR && in && _this->enabled) {
+            bool* _in = (bool*)in;
+            if (_this->FMIFNRAllowed) {
+                _this->setFMIFNREnabled(*_in);
+            }
+        }
+        else if (code == RADIO_IFACE_CMD_SET_STEREO && in && _this->enabled) {
+            if (_this->selectedDemodID == RADIO_DEMOD_WFM && _this->selectedDemod) {
+                demod::WFM* wfm = (demod::WFM*)_this->selectedDemod;
+                bool* _in = (bool*)in;
+                wfm->setStereo(*_in);
+                config.acquire();
+                config.conf[_this->name][wfm->getName()]["stereo"] = *_in;
+                config.release(true);
+            }
+        }
+        else if (code == RADIO_IFACE_CMD_SET_LOWPASS && in && _this->enabled) {
+            if (_this->selectedDemodID == RADIO_DEMOD_WFM && _this->selectedDemod) {
+                demod::WFM* wfm = (demod::WFM*)_this->selectedDemod;
+                bool* _in = (bool*)in;
+                wfm->setLowPass(*_in);
+            }
+        }
+        else if (code == RADIO_IFACE_CMD_SET_RDS && in && _this->enabled) {
+            if (_this->selectedDemodID == RADIO_DEMOD_WFM && _this->selectedDemod) {
+                demod::WFM* wfm = (demod::WFM*)_this->selectedDemod;
+                bool* _in = (bool*)in;
+                wfm->setRDS(*_in);
+            }
+        }
+        else if (code == RADIO_IFACE_CMD_SET_RDS_INFO && in && _this->enabled) {
+            if (_this->selectedDemodID == RADIO_DEMOD_WFM && _this->selectedDemod) {
+                demod::WFM* wfm = (demod::WFM*)_this->selectedDemod;
+                bool* _in = (bool*)in;
+                wfm->setAdvancedRds(*_in);
+                config.acquire();
+                config.conf[_this->name][wfm->getName()]["rdsInfo"] = *_in;
+                config.release(true);
+            }
+        }
+        else if (code == RADIO_IFACE_CMD_SET_RDS_REGION && in && _this->enabled) {
+            if (_this->selectedDemodID == RADIO_DEMOD_WFM && _this->selectedDemod) {
+                demod::WFM* wfm = (demod::WFM*)_this->selectedDemod;
+                std::string* _in = (std::string*)in;
+                wfm->setRDSRegionKey(*_in);
+            }
+        }
         else {
             return;
         }
@@ -863,6 +1004,11 @@ private:
     dsp::tap<float> hpTaps;
     dsp::filter::FIR<dsp::stereo_t, float> hpf;
     dsp::filter::Deemphasis<dsp::stereo_t> deemp;
+    dsp::noise_reduction::AudioDNR audioDnr;
+
+    int dnrLevel = 0;
+    bool audioAutoNotch = false;
+    int eqMode = 0;
 
     SinkManager::Stream stream;
 

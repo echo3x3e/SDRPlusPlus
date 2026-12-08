@@ -20,6 +20,12 @@ public:
 
     std::vector<std::string> getThemeNames();
 
+    static std::string getActiveThemeName();
+    static std::string getActiveMeterStyle();
+    static std::string getThemeCategory(const std::string& name);
+    static std::string getThemeDescription(const std::string& name);
+    static ImVec4 getThemeAccent(const std::string& name);
+
     ImVec4 waterfallBg = ImVec4(0.0f, 0.0f, 0.0f, 1.0f);
     ImVec4 fftHoldColor = ImVec4(0.0f, 1.0f, 0.75f, 1.0f);
     ImVec4 clearColor = ImVec4(0.0666f, 0.0666f, 0.0666f, 1.0f);

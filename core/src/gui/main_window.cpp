@@ -27,9 +27,38 @@
 #include <gui/colormaps.h>
 #include <gui/widgets/snr_meter.h>
 #include <gui/tuner.h>
+#include <cmath>
+
+static void (*s_dockedTopFn)(float, void*) = nullptr;
+static void* s_dockedTopCtx = nullptr;
+
+void MainWindow::setDockedTopPanel(void (*drawFn)(float availW, void* ctx), void* ctx) {
+    s_dockedTopFn = drawFn;
+    s_dockedTopCtx = ctx;
+}
+
+void MainWindow::clearDockedTopPanel(void* ctx) {
+    if (s_dockedTopCtx == ctx) {
+        s_dockedTopFn = nullptr;
+        s_dockedTopCtx = nullptr;
+    }
+}
 
 void MainWindow::init() {
     LoadingScreen::show("Initializing UI");
+    {
+        ImGuiStyle& st = ImGui::GetStyle();
+        st.WindowRounding = 6.0f * style::uiScale;
+        st.ChildRounding = 6.0f * style::uiScale;
+        st.FrameRounding = 5.0f * style::uiScale;
+        st.PopupRounding = 6.0f * style::uiScale;
+        st.ScrollbarRounding = 6.0f * style::uiScale;
+        st.GrabRounding = 4.0f * style::uiScale;
+        st.TabRounding = 5.0f * style::uiScale;
+        st.FramePadding = ImVec2(7.0f * style::uiScale, 4.5f * style::uiScale);
+        st.ItemSpacing = ImVec2(6.0f * style::uiScale, 5.0f * style::uiScale);
+        st.ScrollbarSize = 11.0f * style::uiScale;
+    }
     gui::waterfall.init();
     gui::waterfall.setRawFFTSize(fftSize);
 
@@ -260,6 +289,14 @@ void MainWindow::vfoAddedHandler(VFOManager::VFO* vfo, void* ctx) {
 void MainWindow::draw() {
     ImGui::Begin("Main", NULL, WINDOW_FLAGS);
     ImVec4 textCol = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+    {
+        ImVec2 wp = ImGui::GetWindowPos();
+        ImVec2 ws = ImGui::GetWindowSize();
+        float hdrH = 50.0f * style::uiScale;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + hdrH), ImGui::GetColorU32(ImGuiCol_MenuBarBg));
+        dl->AddLine(ImVec2(wp.x, wp.y + hdrH), ImVec2(wp.x + ws.x, wp.y + hdrH), ImGui::GetColorU32(ImGuiCol_Border), 1.0f);
+    }
 
     ImGui::WaterfallVFO* vfo = NULL;
     if (gui::waterfall.selectedVFO != "") {
@@ -405,15 +442,70 @@ void MainWindow::draw() {
     }
 
     ImGui::SameLine();
+    ImGui::SetCursorPosY(origY + (2.0f * style::uiScale));
+    {
+        struct QuickSrc { const char* label; const char* sourceName; };
+        static const QuickSrc kQuickSources[3] = {
+            { "HackRF",  "SDR++ Server" },
+            { "WebSDR",  "WebSDR (Uni Twente)" },
+            { "KiwiSDR", "KiwiSDR (Web)" }
+        };
+        std::string curSrc = sourcemenu::getSelectedSource();
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f * style::uiScale);
+        for (int s = 0; s < 3; s++) {
+            if (s > 0) { ImGui::SameLine(); }
+            bool active = (curSrc == kQuickSources[s].sourceName);
+            if (active) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.03f, 0.55f, 0.82f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.06f, 0.66f, 0.92f, 1.0f));
+            }
+            if (ImGui::Button((std::string(kQuickSources[s].label) + "##_sdrpp_qsrc_" + std::to_string(s)).c_str(),
+                              ImVec2(0, btnSize.y - 2.0f * style::uiScale))) {
+                if (!active) {
+                    bool wasPlaying = playing;
+                    if (wasPlaying) { setPlayState(false); }
+                    sourcemenu::selectSourceByName(kQuickSources[s].sourceName);
+                    if (wasPlaying) { setPlayState(true); }
+                }
+            }
+            if (active) { ImGui::PopStyleColor(2); }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Design##_sdrpp_design_btn", ImVec2(0, btnSize.y - 2.0f * style::uiScale))) {
+            ImGui::OpenPopup("##sdrpp_design_picker");
+        }
+        thememenu::drawQuickPickerPopup();
+        ImGui::PopStyleVar();
+    }
 
-    int snrOffset = 87.0f * style::uiScale;
-    int snrWidth = std::clamp<int>(ImGui::GetWindowSize().x - ImGui::GetCursorPosX() - snrOffset, 100.0f * style::uiScale, 300.0f * style::uiScale);
+    ImGui::SameLine();
+
+    int snrOffset = 104.0f * style::uiScale;
+    int snrWidth = std::clamp<int>(ImGui::GetWindowSize().x - ImGui::GetCursorPosX() - snrOffset, 90.0f * style::uiScale, 250.0f * style::uiScale);
     int snrPos = std::max<int>(ImGui::GetWindowSize().x - (snrWidth + snrOffset), ImGui::GetCursorPosX());
 
     ImGui::SetCursorPosX(snrPos);
-    ImGui::SetCursorPosY(origY + (5.0f * style::uiScale));
+    ImGui::SetCursorPosY(origY + (4.0f * style::uiScale));
     ImGui::SetNextItemWidth(snrWidth);
-    ImGui::SNRMeter((vfo != NULL) ? gui::waterfall.selectedVFOSNR : 0);
+    float rawSnr = (vfo != NULL && std::isfinite(gui::waterfall.selectedVFOSNR)) ? gui::waterfall.selectedVFOSNR : -1.0f;
+    float snrVal = (rawSnr >= 0.0f && rawSnr <= 75.0f) ? rawSnr : 0.0f;
+    if (rawSnr < 0.0f || rawSnr > 75.0f) {
+        int fftLen = 0;
+        float* fftBins = gui::waterfall.acquireLatestFFT(fftLen);
+        if (fftBins != nullptr && fftLen > 16) {
+            std::vector<float> sorted(fftBins, fftBins + fftLen);
+            gui::waterfall.releaseLatestFFT();
+            float maxVal = *std::max_element(sorted.begin(), sorted.end());
+            std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
+            float medVal = sorted[sorted.size() / 2];
+            if (std::isfinite(maxVal) && std::isfinite(medVal)) {
+                snrVal = std::clamp(maxVal - medVal, 0.0f, 65.0f);
+            }
+        } else if (fftBins != nullptr) {
+            gui::waterfall.releaseLatestFFT();
+        }
+    }
+    ImGui::SNRMeter(snrVal);
 
     // Note: this is what makes the vertical size correct, needs to be fixed
     ImGui::SameLine();
@@ -473,9 +565,9 @@ void MainWindow::draw() {
     if (showMenu) {
         ImGui::Columns(3, "WindowColumns", false);
         ImGui::SetColumnWidth(0, menuWidth);
-        ImGui::SetColumnWidth(1, std::max<int>(winSize.x - menuWidth - (60.0f * style::uiScale), 100.0f * style::uiScale));
-        ImGui::SetColumnWidth(2, 60.0f * style::uiScale);
-        ImGui::BeginChild("Left Column");
+        ImGui::SetColumnWidth(1, std::max<int>(winSize.x - menuWidth - (76.0f * style::uiScale), 100.0f * style::uiScale));
+        ImGui::SetColumnWidth(2, 76.0f * style::uiScale);
+        ImGui::BeginChild("Left Column", ImVec2(0, std::max<float>(120.0f * style::uiScale, ImGui::GetContentRegionAvail().y - (30.0f * style::uiScale))));
 
         if (gui::menu.draw(firstMenuRender)) {
             core::configManager.acquire();
@@ -501,7 +593,7 @@ void MainWindow::draw() {
             firstMenuRender = false;
         }
 
-        if (ImGui::CollapsingHeader("Debug")) {
+        if (Menu::getActiveTab() >= 3 && ImGui::CollapsingHeader("Debug")) {
             ImGui::Text("Frame time: %.3f ms/frame", ImGui::GetIO().DeltaTime * 1000.0f);
             ImGui::Text("Framerate: %.1f FPS", ImGui::GetIO().Framerate);
             ImGui::Text("Center Frequency: %.0f Hz", gui::waterfall.getCenterFrequency());
@@ -534,16 +626,26 @@ void MainWindow::draw() {
         // When hiding the menu bar
         ImGui::Columns(3, "WindowColumns", false);
         ImGui::SetColumnWidth(0, 8 * style::uiScale);
-        ImGui::SetColumnWidth(1, winSize.x - ((8 + 60) * style::uiScale));
-        ImGui::SetColumnWidth(2, 60.0f * style::uiScale);
+        ImGui::SetColumnWidth(1, winSize.x - ((8 + 76) * style::uiScale));
+        ImGui::SetColumnWidth(2, 76.0f * style::uiScale);
     }
 
-    // Right Column
+    // Center Column
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
     ImGui::NextColumn();
     ImGui::PopStyleVar();
 
-    ImGui::BeginChild("Waterfall");
+    if (s_dockedTopFn != nullptr) {
+        float wfAvailH = ImGui::GetContentRegionAvail().y;
+        s_dockedTopFn(ImGui::GetContentRegionAvail().x, s_dockedTopCtx);
+        ImGui::Spacing();
+        int maxSafeFftH = std::max<int>(90, (int)((wfAvailH - 255.0f * style::uiScale) * 0.48f));
+        if (gui::waterfall.getFFTHeight() > maxSafeFftH) {
+            gui::waterfall.setFFTHeight(maxSafeFftH);
+        }
+    }
+
+    ImGui::BeginChild("Waterfall", ImVec2(0, std::max<float>(120.0f * style::uiScale, ImGui::GetContentRegionAvail().y - (30.0f * style::uiScale))));
 
     gui::waterfall.draw();
 
@@ -610,12 +712,41 @@ void MainWindow::draw() {
     }
 
     ImGui::NextColumn();
-    ImGui::BeginChild("WaterfallControls");
+    ImGui::BeginChild("WaterfallControls", ImVec2(0, std::max<float>(120.0f * style::uiScale, ImGui::GetContentRegionAvail().y - (30.0f * style::uiScale))), false, ImGuiWindowFlags_NoScrollbar);
 
-    ImGui::SetCursorPosX((ImGui::GetWindowSize().x / 2.0) - (ImGui::CalcTextSize("Zoom").x / 2.0));
+    float dynamicSliderH = std::clamp((ImGui::GetContentRegionAvail().y - 190.0f * style::uiScale) / 3.0f, 75.0f * style::uiScale, 145.0f * style::uiScale);
+    {
+        float autoW = 54.0f * style::uiScale;
+        ImGui::SetCursorPosX((ImGui::GetWindowSize().x - autoW) * 0.5f);
+        if (ImGui::SmallButton("Auto##_sdrpp_autodb") || false) {
+            int fftLen = 0;
+            float* fftBins = gui::waterfall.acquireLatestFFT(fftLen);
+            if (fftBins != nullptr && fftLen > 16) {
+                std::vector<float> tmp(fftBins, fftBins + fftLen);
+                gui::waterfall.releaseLatestFFT();
+                float maxDb = *std::max_element(tmp.begin(), tmp.end());
+                std::nth_element(tmp.begin(), tmp.begin() + tmp.size() / 2, tmp.end());
+                float medDb = tmp[tmp.size() / 2];
+                if (std::isfinite(maxDb) && std::isfinite(medDb)) {
+                    fftMin = std::clamp(std::round(medDb - 6.0f), -150.0f, -25.0f);
+                    fftMax = std::clamp(std::round(maxDb + 12.0f), fftMin + 20.0f, 0.0f);
+                    core::configManager.acquire();
+                    core::configManager.conf["min"] = fftMin;
+                    core::configManager.conf["max"] = fftMax;
+                    core::configManager.release(true);
+                }
+            } else if (fftBins != nullptr) {
+                gui::waterfall.releaseLatestFFT();
+            }
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Min/Max dB automatisch am Signalflur ausrichten");
+        }
+    }
+    ImGui::SetCursorPosX((ImGui::GetWindowSize().x / 2.0f) - (ImGui::CalcTextSize("Zoom").x / 2.0f));
     ImGui::TextUnformatted("Zoom");
-    ImGui::SetCursorPosX((ImGui::GetWindowSize().x / 2.0) - 10 * style::uiScale);
-    ImVec2 wfSliderSize(20.0 * style::uiScale, 150.0 * style::uiScale);
+    ImGui::SetCursorPosX((ImGui::GetWindowSize().x / 2.0f) - 10.0f * style::uiScale);
+    ImVec2 wfSliderSize(20.0f * style::uiScale, dynamicSliderH);
     if (ImGui::VSliderFloat("##_7_", wfSliderSize, &bw, 1.0, 0.0, "")) {
         double factor = (double)bw * (double)bw;
 
@@ -629,6 +760,12 @@ void MainWindow::draw() {
             gui::waterfall.setViewOffset(vfo->centerOffset); // center vfo on screen
         }
     }
+    {
+        char zBuf[16];
+        snprintf(zBuf, sizeof(zBuf), "%.0f%%", (1.0f - bw) * 100.0f);
+        ImGui::SetCursorPosX((ImGui::GetWindowSize().x / 2.0f) - (ImGui::CalcTextSize(zBuf).x / 2.0f));
+        ImGui::TextDisabled("%s", zBuf);
+    }
 
     ImGui::NewLine();
 
@@ -640,6 +777,12 @@ void MainWindow::draw() {
         core::configManager.acquire();
         core::configManager.conf["max"] = fftMax;
         core::configManager.release(true);
+    }
+    {
+        char mBuf[24];
+        snprintf(mBuf, sizeof(mBuf), "%.0f dB", fftMax);
+        ImGui::SetCursorPosX((ImGui::GetWindowSize().x / 2.0f) - (ImGui::CalcTextSize(mBuf).x / 2.0f));
+        ImGui::TextDisabled("%s", mBuf);
     }
 
     ImGui::NewLine();
@@ -654,8 +797,56 @@ void MainWindow::draw() {
         core::configManager.conf["min"] = fftMin;
         core::configManager.release(true);
     }
+    {
+        char nBuf[24];
+        snprintf(nBuf, sizeof(nBuf), "%.0f dB", fftMin);
+        ImGui::SetCursorPosX((ImGui::GetWindowSize().x / 2.0f) - (ImGui::CalcTextSize(nBuf).x / 2.0f));
+        ImGui::TextDisabled("%s", nBuf);
+    }
 
     ImGui::EndChild();
+    ImGui::Columns(1);
+
+    // Sleek 26px Bottom Status Bar (adapts automatically to dark or daylight theme)
+    {
+        float barH = 26.0f * style::uiScale;
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_MenuBarBg));
+        ImGui::BeginChild("##sdrpp_bottom_status", ImVec2(0, barH), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        std::string activeSrc = sourcemenu::getSelectedSource();
+        double sr = sigpath::iqFrontEnd.getSampleRate();
+        char srStr[32];
+        if (sr >= 1e6) { snprintf(srStr, sizeof(srStr), "%.2f MS/s", sr / 1e6); }
+        else if (sr >= 1e3) { snprintf(srStr, sizeof(srStr), "%.1f kHz", sr / 1e3); }
+        else { snprintf(srStr, sizeof(srStr), "%.0f Hz", sr); }
+        double vfoFreq = gui::waterfall.getCenterFrequency() + (vfo != NULL ? vfo->centerOffset : 0.0);
+        char freqStr[40];
+        if (vfoFreq >= 1e6) { snprintf(freqStr, sizeof(freqStr), "%.4f MHz", vfoFreq / 1e6); }
+        else { snprintf(freqStr, sizeof(freqStr), "%.2f kHz", vfoFreq / 1e3); }
+
+        ImGui::SetCursorPosY(3.0f * style::uiScale);
+        if (playing) {
+            ImGui::TextColored(ImVec4(0.22f, 0.78f, 0.96f, 1.0f), "LIVE");
+        } else {
+            ImGui::TextDisabled("BEREIT");
+        }
+        ImGui::SameLine(0.0f, 12.0f * style::uiScale);
+        ImGui::TextDisabled("|");
+        ImGui::SameLine(0.0f, 10.0f * style::uiScale);
+        ImGui::Text("Quelle: %s", activeSrc.c_str());
+        ImGui::SameLine(0.0f, 12.0f * style::uiScale);
+        ImGui::TextDisabled("|  Abtastrate: %s  |  VFO: %s", srStr, freqStr);
+
+        char fpsBuf[32];
+        snprintf(fpsBuf, sizeof(fpsBuf), "%.0f FPS", ImGui::GetIO().Framerate);
+        float rightX = ImGui::GetWindowWidth() - ImGui::CalcTextSize(fpsBuf).x - (10.0f * style::uiScale);
+        if (rightX > ImGui::GetCursorPosX() + 20.0f) {
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(rightX);
+        }
+        ImGui::TextDisabled("%s", fpsBuf);
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+    }
 
     gui::waterfall.setFFTMin(fftMin);
     gui::waterfall.setFFTMax(fftMax);

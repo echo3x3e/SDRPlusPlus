@@ -130,6 +130,58 @@ namespace rds {
     const int DATA_LEN = 16;
     const int POLY_LEN = 10;
 
+    void Decoder::reset() {
+        shiftReg = 0;
+        sync = 0;
+        skip = 0;
+        lastType = BLOCK_TYPE_A;
+        contGroup = 0;
+        for (int i = 0; i < _BLOCK_TYPE_COUNT; i++) {
+            blocks[i] = 0;
+            blockAvail[i] = false;
+        }
+        {
+            std::lock_guard<std::mutex> lck(blockAMtx);
+            blockALastUpdate = {};
+            piCode = 0;
+            countryCode = 0;
+            programCoverage = AREA_COVERAGE_INVALID;
+            programRefNumber = 0;
+            callsign.clear();
+        }
+        {
+            std::lock_guard<std::mutex> lck(blockBMtx);
+            blockBLastUpdate = {};
+            groupType = 0;
+            groupVer = GROUP_VER_A;
+            trafficProgram = false;
+            programType = PROGRAM_TYPE_EU_NONE;
+        }
+        {
+            std::lock_guard<std::mutex> lck(group0Mtx);
+            group0LastUpdate = {};
+            trafficAnnouncement = false;
+            music = false;
+            decoderIdent = 0;
+            alternateFrequency = 0;
+            programServiceName = "        ";
+            programServiceNameFullUpdate = "        ";
+        }
+        {
+            std::lock_guard<std::mutex> lck(group2Mtx);
+            group2LastUpdate = {};
+            rtAB = false;
+            radioText = std::string(64, ' ');
+            radioTextFullUpdate = std::string(64, ' ');
+        }
+        {
+            std::lock_guard<std::mutex> lck(group10Mtx);
+            group10LastUpdate = {};
+            ptnAB = false;
+            programTypeName = "        ";
+        }
+    }
+
     void Decoder::process(uint8_t* symbols, int count) {
         for (int i = 0; i < count; i++) {
             // Shift in the bit
@@ -143,22 +195,37 @@ namespace rds {
             auto synIt = SYNDROMES.find(syn);
             bool knownSyndrome = synIt != SYNDROMES.end();
             sync = std::clamp<int>(knownSyndrome ? ++sync : --sync, 0, 4);
-            
-            // If we're still no longer in sync, try to resync
-            if (!sync) { continue; }
+
+            // Require at least 2 consecutive valid blocks before trusting RDS sync;
+            // only allow error correction when deeply locked (sync >= 3).
+            if (!sync) { contGroup = 0; continue; }
 
             // Figure out which block we've got
             BlockType type;
             if (knownSyndrome) {
-                type = SYNDROMES[syn];
+                type = synIt->second;
             }
             else {
                 // Assume the type is the one following the previous block
                 type = nextType[lastType];
             }
 
-            // Save block while correcting errors (NOT YET) <- idk why the "not yet is here", TODO: find why
-            blocks[type] = correctErrors(shiftReg, type, blockAvail[type]);
+            if (sync < 2) {
+                lastType = type;
+                skip = BLOCK_LEN;
+                continue;
+            }
+
+            if (knownSyndrome) {
+                blocks[type] = shiftReg ^ (uint32_t)OFFSETS[type];
+                blockAvail[type] = true;
+            }
+            else if (sync >= 3) {
+                blocks[type] = correctErrors(shiftReg, type, blockAvail[type]);
+            }
+            else {
+                blockAvail[type] = false;
+            }
 
             // If block type is A, decode it directly, otherwise, update continous count
             if (type == BLOCK_TYPE_A) {
@@ -293,10 +360,12 @@ namespace rds {
         decoderIdent &= ~(1 << diOffset);
         decoderIdent |= (diBit << diOffset);
 
-        // Write chars at offset the PSName
+        // Write chars at offset to the PSName (printable characters only)
         if (blockAvail[BLOCK_TYPE_D]) {
-            programServiceName[psOffset] = (blocks[BLOCK_TYPE_D] >> 18) & 0xFF;
-            programServiceName[psOffset + 1] = (blocks[BLOCK_TYPE_D] >> 10) & 0xFF;
+            char c0 = (char)((blocks[BLOCK_TYPE_D] >> 18) & 0xFF);
+            char c1 = (char)((blocks[BLOCK_TYPE_D] >> 10) & 0xFF);
+            if ((uint8_t)c0 >= 0x20 && (uint8_t)c0 <= 0x7E) { programServiceName[psOffset] = c0; }
+            if ((uint8_t)c1 >= 0x20 && (uint8_t)c1 <= 0x7E) { programServiceName[psOffset + 1] = c1; }
 
             // Update the full version only when reaching the end
             if (offset == 3) {

@@ -1,4 +1,5 @@
 #include "sdrpp_server_client.h"
+#include "sdrpp_server_interface.h"
 #include <imgui.h>
 #include <utils/flog.h>
 #include <module.h>
@@ -54,9 +55,11 @@ public:
         config.release();
 
         sigpath::sourceManager.registerSource("SDR++ Server", &handler);
+        core::modComManager.registerInterface("sdrpp_server_source", name, moduleInterfaceHandler, this);
     }
 
     ~SDRPPServerSourceModule() {
+        core::modComManager.unregisterInterface(name);
         stop(this);
         sigpath::sourceManager.unregisterSource("SDR++ Server");
     }
@@ -262,6 +265,153 @@ private:
         // Set settings
         client->setSampleType(sampleTypeList[sampleTypeId]);
         client->setCompression(compression);
+    }
+
+    static std::string toLowerStr(std::string s) {
+        for (auto& c : s) { c = (char)tolower((unsigned char)c); }
+        return s;
+    }
+
+    static std::string humanRateOption(const nlohmann::json& v) {
+        if (v.is_string()) { return v.get<std::string>(); }
+        if (v.is_number()) {
+            double hz = v.get<double>();
+            if (hz >= 1e6) {
+                char buf[32];
+                if (fabs(hz - round(hz / 1e6) * 1e6) < 1.0) {
+                    snprintf(buf, sizeof(buf), "%.0fMHz", hz / 1e6);
+                } else {
+                    snprintf(buf, sizeof(buf), "%.2fMHz", hz / 1e6);
+                }
+                return std::string(buf);
+            }
+        }
+        return "";
+    }
+
+    static void moduleInterfaceHandler(int code, void* in, void* out, void* ctx) {
+        SDRPPServerSourceModule* _this = (SDRPPServerSourceModule*)ctx;
+
+        if (code == SDRPP_SRV_IFACE_CMD_GET_STATUS_JSON && out) {
+            std::string* _out = (std::string*)out;
+            bool conn = _this->connected();
+            nlohmann::json st;
+            st["enabled"] = _this->enabled;
+            st["running"] = _this->running;
+            st["connected"] = conn;
+            st["hostname"] = std::string(_this->hostname);
+            st["port"] = _this->port;
+            st["datarate_mbps"] = _this->datarate;
+            st["sample_type"] = _this->sampleTypeList.key(_this->sampleTypeId);
+            st["compression"] = _this->compression;
+            if (conn) {
+                st["sample_rate_hz"] = _this->client->getSampleRate();
+                nlohmann::json widgets = _this->client->getUIJson();
+                st["widgets"] = widgets;
+                nlohmann::json remote = nlohmann::json::object();
+                for (const auto& w : widgets) {
+                    std::string id = w.value("id", "");
+                    if (id.find("_hackrf_lna_") != std::string::npos) { remote["lna_gain"] = w["value"]; }
+                    else if (id.find("_hackrf_vga_") != std::string::npos) { remote["vga_gain"] = w["value"]; }
+                    else if (id.find("_hackrf_amp_") != std::string::npos) { remote["amp"] = w["value"]; }
+                    else if (id.find("_hackrf_bt_") != std::string::npos) { remote["bias_t"] = w["value"]; }
+                    else if (id.find("_hackrf_bw_sel_") != std::string::npos) { remote["bandwidth"] = w["value"]; remote["bandwidth_idx"] = w["index"]; }
+                    else if (id.find("_hackrf_sr_sel_") != std::string::npos) { remote["sample_rate"] = w["value"]; remote["sample_rate_idx"] = w["index"]; }
+                    else if (id.find("_hackrf_dev_sel_") != std::string::npos) { remote["device"] = w["value"]; }
+                    else if (id.find("sdrpp_server_src_sel") != std::string::npos) { remote["source"] = w["value"]; }
+                }
+                st["hackrf"] = remote;
+            }
+            *_out = st.dump();
+        }
+        else if (code == SDRPP_SRV_IFACE_CMD_CONNECT) {
+            if (!_this->connected()) { _this->tryConnect(); }
+            if (out) { *(bool*)out = _this->connected(); }
+        }
+        else if (code == SDRPP_SRV_IFACE_CMD_DISCONNECT) {
+            if (_this->connected()) { _this->client->close(); }
+            if (out) { *(bool*)out = !_this->connected(); }
+        }
+        else if (code == SDRPP_SRV_IFACE_CMD_SET_PARAM && in) {
+            nlohmann::json res = {{"ok", true}, {"errors", nlohmann::json::array()}};
+            try {
+                nlohmann::json p = nlohmann::json::parse(*(std::string*)in);
+                if (p.value("connect", false) && !_this->connected()) {
+                    _this->tryConnect();
+                }
+                if (p.value("disconnect", false) && _this->connected()) {
+                    _this->client->close();
+                }
+                if (!_this->connected()) {
+                    res["ok"] = false;
+                    res["errors"].push_back("not connected to SDR++ server");
+                    if (out) { *(std::string*)out = res.dump(); }
+                    return;
+                }
+                if (p.contains("sample_type") && p["sample_type"].is_string()) {
+                    std::string key = p["sample_type"];
+                    if (_this->sampleTypeList.keyExists(key)) {
+                        _this->sampleTypeId = _this->sampleTypeList.keyId(key);
+                        _this->client->setSampleType(_this->sampleTypeList[_this->sampleTypeId]);
+                        config.acquire();
+                        config.conf["servers"][_this->devConfName]["sampleType"] = key;
+                        config.release(true);
+                    }
+                }
+                if (p.contains("compression") && p["compression"].is_boolean()) {
+                    _this->compression = p["compression"];
+                    _this->client->setCompression(_this->compression);
+                    config.acquire();
+                    config.conf["servers"][_this->devConfName]["compression"] = _this->compression;
+                    config.release(true);
+                }
+
+                // Sample rate change requires pausing active streaming first so hackrf_source accepts it
+                if (p.contains("sample_rate")) {
+                    std::string err;
+                    nlohmann::json srVal = p["sample_rate"];
+                    if (srVal.is_number() && srVal.get<double>() > 10000.0) {
+                        srVal = humanRateOption(srVal);
+                    }
+                    bool wasPlaying = gui::mainWindow.isPlaying();
+                    if (wasPlaying) { gui::mainWindow.setPlayState(false); }
+                    if (!_this->client->setUIWidget("_hackrf_sr_sel_", srVal, err)) {
+                        res["ok"] = false;
+                        res["errors"].push_back(err);
+                    }
+                    if (wasPlaying) { gui::mainWindow.setPlayState(true); }
+                }
+
+                auto applyWidget = [&](const char* keyMatch, const nlohmann::json& val) {
+                    std::string err;
+                    if (!_this->client->setUIWidget(keyMatch, val, err)) {
+                        res["ok"] = false;
+                        res["errors"].push_back(err);
+                    }
+                };
+                if (p.contains("lna_gain")) { applyWidget("_hackrf_lna_", p["lna_gain"]); }
+                if (p.contains("lna"))      { applyWidget("_hackrf_lna_", p["lna"]); }
+                if (p.contains("vga_gain")) { applyWidget("_hackrf_vga_", p["vga_gain"]); }
+                if (p.contains("vga"))      { applyWidget("_hackrf_vga_", p["vga"]); }
+                if (p.contains("amp"))      { applyWidget("_hackrf_amp_", p["amp"]); }
+                if (p.contains("bias_t"))   { applyWidget("_hackrf_bt_", p["bias_t"]); }
+                if (p.contains("bandwidth")) {
+                    nlohmann::json bwVal = p["bandwidth"];
+                    if (bwVal.is_number() && bwVal.get<double>() >= 1000000.0) {
+                        bwVal = humanRateOption(bwVal);
+                    }
+                    applyWidget("_hackrf_bw_sel_", bwVal);
+                }
+                if (p.contains("widget_id") && p.contains("value")) {
+                    applyWidget(p["widget_id"].get<std::string>().c_str(), p["value"]);
+                }
+            }
+            catch (const std::exception& e) {
+                res["ok"] = false;
+                res["errors"].push_back(e.what());
+            }
+            if (out) { *(std::string*)out = res.dump(); }
+        }
     }
 
     std::string name;
