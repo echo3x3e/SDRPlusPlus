@@ -2,6 +2,8 @@
 
 > Enhanced community fork adding **9 hardware & pro-software UI designs** (with segmented LED & analog-needle S-meters), **unified plugin & decoder management**, **real-time Audio DNR / Auto-Notch / EQ**, a **native live CW Morse decoder**, a **smart preset/lockout scanner**, **native KiwiSDR & Uni Twente WebSDR sources**, and **DAB+ MOT/TII & FM RDS reliability fixes**.
 >
+> **Prebuilt Download (Linux x86_64, incl. Uni Twente WebSDR & all 39 plugins):** [Download `sdrpp-ultimate-linux-x86_64.tar.gz` (`v1.3.2-ultimate`)](https://github.com/echo3x3e/SDRPlusPlus/releases/tag/v1.3.2-ultimate)
+>
 > Upstream repository: [AlexandreRouma/SDRPlusPlus](https://github.com/AlexandreRouma/SDRPlusPlus) | Themes-only branch (strict `IMGUI_COL_IDS`): [`themes-hardware-and-studio`](https://github.com/echo3x3e/SDRPlusPlus/tree/themes-hardware-and-studio)
 
 ### Visual Showcase (Live 40m / 20m HF Reception)
