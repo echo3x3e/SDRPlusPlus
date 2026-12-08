@@ -1,0 +1,86 @@
+name: Build Windows x64 Ultimate
+
+on:
+  push:
+    branches:
+      - ultimate-edition
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  BUILD_TYPE: Release
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  build_windows_ultimate:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create Build Environment
+        run: cmake -E make_directory ${{ runner.workspace }}/build
+
+      - name: Download PothosSDR
+        run: Invoke-WebRequest -Uri "https://downloads.myriadrf.org/builds/PothosSDR/PothosSDR-2020.01.26-vc14-x64.exe" -OutFile ${{ runner.workspace }}/pothos.exe
+
+      - name: Install PothosSDR
+        run: mkdir "C:/Program Files/PothosSDR" ; 7z x ${{ runner.workspace }}/pothos.exe -o"C:/Program Files/PothosSDR/"
+
+      - name: Download libusb
+        run: Invoke-WebRequest -Uri "https://github.com/libusb/libusb/releases/download/v1.0.23/libusb-1.0.23.7z" -OutFile ${{ runner.workspace }}/libusb.7z
+
+      - name: Patch Pothos with earlier libusb version
+        working-directory: ${{ runner.workspace }}
+        run: 7z x libusb.7z -olibusb_old ; rm "C:/Program Files/PothosSDR/bin/libusb-1.0.dll" ; cp "libusb_old/MS64/dll/libusb-1.0.dll" "C:/Program Files/PothosSDR/bin/" ; rm "C:/Program Files/PothosSDR/lib/libusb-1.0.lib" ; cp "libusb_old/MS64/dll/libusb-1.0.lib" "C:/Program Files/PothosSDR/lib/"
+
+      - name: Patch Pothos with newer librtlsdr version
+        run: Invoke-WebRequest -Uri "https://www.sdrpp.org/rtlsdr.dll" -OutFile "C:/Program Files/PothosSDR/bin/rtlsdr.dll"
+
+      - name: Download libiio
+        run: Invoke-WebRequest -Uri "https://github.com/analogdevicesinc/libiio/releases/download/v0.26/Windows.zip" -OutFile ${{ runner.workspace }}/libiio.zip
+
+      - name: Patch Pothos with newer libiio version
+        working-directory: ${{ runner.workspace }}
+        run: 7z x libiio.zip ; rm "C:/Program Files/PothosSDR/bin/libiio.dll" ; cp "Windows-VS-2019-x64/libiio.dll" "C:/Program Files/PothosSDR/bin/" ; cp "Windows-VS-2019-x64/libserialport-0.dll" "C:/Program Files/PothosSDR/bin/" ; cp "Windows-VS-2019-x64/libxml2.dll" "C:/Program Files/PothosSDR/bin/" ; cp "Windows-VS-2019-x64/libiio.lib" "C:/Program Files/PothosSDR/lib/" ; cp "include/iio.h" "C:/Program Files/PothosSDR/include/"
+
+      - name: Install vcpkg dependencies
+        run: vcpkg install fftw3:x64-windows glfw3:x64-windows portaudio:x64-windows zstd:x64-windows libusb:x64-windows curl:x64-windows openssl:x64-windows
+
+      - name: Install rtaudio
+        run: git clone https://github.com/thestk/rtaudio ; cd rtaudio ; git checkout 2f2fca4502d506abc50f6d4473b2836d24cfb1e3 ; mkdir build ; cd build ; cmake .. ; cmake --build . --config Release ; cmake --install .
+
+      - name: Prepare CMake
+        working-directory: ${{ runner.workspace }}/build
+        run: cmake -DCOPY_MSVC_REDISTRIBUTABLES=ON "$Env:GITHUB_WORKSPACE" "-DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake" -DOPT_BUILD_BLADERF_SOURCE=ON -DOPT_BUILD_LIMESDR_SOURCE=ON -DOPT_BUILD_NEW_PORTAUDIO_SINK=ON -DOPT_BUILD_CW_DECODER=ON -DOPT_BUILD_AGENT_CONTROL=ON
+
+      - name: Build Windows x64
+        working-directory: ${{ runner.workspace }}/build
+        run: cmake --build . --config Release --parallel
+
+      - name: Package Windows x64 Archive
+        working-directory: ${{ runner.workspace }}
+        run: |
+          &($Env:GITHUB_WORKSPACE + "/make_windows_package.ps1") ./build ($Env:GITHUB_WORKSPACE + "/root")
+          Move-Item -Force sdrpp_windows_x64.zip sdrpp-ultimate-windows-x64.zip
+          $hash = (Get-FileHash -Algorithm SHA256 sdrpp-ultimate-windows-x64.zip).Hash.ToLower()
+          "$hash  sdrpp-ultimate-windows-x64.zip" | Out-File -Encoding ascii SHA256SUMS-windows.txt
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdrpp-ultimate-windows-x64
+          path: |
+            ${{ runner.workspace }}/sdrpp-ultimate-windows-x64.zip
+            ${{ runner.workspace }}/SHA256SUMS-windows.txt
+
+      - name: Attach Windows x64 Build to GitHub Release v1.3.2-ultimate
+        working-directory: ${{ runner.workspace }}
+        run: |
+          if gh release view v1.3.2-ultimate --repo ${{ github.repository }} 2>$null; then
+            gh release upload v1.3.2-ultimate sdrpp-ultimate-windows-x64.zip SHA256SUMS-windows.txt --repo ${{ github.repository }} --clobber
+          else
+            gh release create v1.3.2-ultimate sdrpp-ultimate-windows-x64.zip SHA256SUMS-windows.txt --repo ${{ github.repository }} --title "SDR++ Ultimate Edition v1.3.2"
+          fi

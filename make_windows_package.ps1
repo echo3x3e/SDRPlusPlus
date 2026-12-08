@@ -24,33 +24,37 @@ cp 'C:/Program Files/PothosSDR/bin/bladeRF.dll' sdrpp_windows_x64/
 
 cp $build_dir/source_modules/file_source/Release/file_source.dll sdrpp_windows_x64/modules/
 
-cp $build_dir/source_modules/fobossdr_source/Release/fobossdr_source.dll sdrpp_windows_x64/modules/
-cp 'C:/Program Files/RigExpert/Fobos/bin/fobos.dll' sdrpp_windows_x64/
+cp $build_dir/source_modules/fobossdr_source/Release/fobossdr_source.dll sdrpp_windows_x64/modules/ -ErrorAction SilentlyContinue
+cp 'C:/Program Files/RigExpert/Fobos/bin/fobos.dll' sdrpp_windows_x64/ -ErrorAction SilentlyContinue
 
 cp $build_dir/source_modules/hackrf_source/Release/hackrf_source.dll sdrpp_windows_x64/modules/
 cp 'C:/Program Files/PothosSDR/bin/hackrf.dll' sdrpp_windows_x64/
 
 cp $build_dir/source_modules/hermes_source/Release/hermes_source.dll sdrpp_windows_x64/modules/
 
-cp $build_dir/source_modules/hydrasdr_source/Release/hydrasdr_source.dll sdrpp_windows_x64/modules/
-cp 'C:/Program Files/hydrasdr-host/bin/hydrasdr.dll' sdrpp_windows_x64/
+cp $build_dir/source_modules/hydrasdr_source/Release/hydrasdr_source.dll sdrpp_windows_x64/modules/ -ErrorAction SilentlyContinue
+cp 'C:/Program Files/hydrasdr-host/bin/hydrasdr.dll' sdrpp_windows_x64/ -ErrorAction SilentlyContinue
 
-cp $build_dir/source_modules/limesdr_source/Release/limesdr_source.dll sdrpp_windows_x64/modules/
-cp 'C:/Program Files/PothosSDR/bin/LimeSuite.dll' sdrpp_windows_x64/
+cp $build_dir/source_modules/kiwisdr_source/Release/kiwisdr_source.dll sdrpp_windows_x64/modules/
+cp $build_dir/source_modules/kiwisdr_source/Release/*.dll sdrpp_windows_x64/ -ErrorAction SilentlyContinue
+rm -Force sdrpp_windows_x64/kiwisdr_source.dll -ErrorAction SilentlyContinue
+
+cp $build_dir/source_modules/limesdr_source/Release/limesdr_source.dll sdrpp_windows_x64/modules/ -ErrorAction SilentlyContinue
+cp 'C:/Program Files/PothosSDR/bin/LimeSuite.dll' sdrpp_windows_x64/ -ErrorAction SilentlyContinue
 
 cp $build_dir/source_modules/network_source/Release/network_source.dll sdrpp_windows_x64/modules/
 
-cp $build_dir/source_modules/perseus_source/Release/perseus_source.dll sdrpp_windows_x64/modules/
-cp 'C:/Program Files/PothosSDR/bin/perseus-sdr.dll' sdrpp_windows_x64/
+cp $build_dir/source_modules/perseus_source/Release/perseus_source.dll sdrpp_windows_x64/modules/ -ErrorAction SilentlyContinue
+cp 'C:/Program Files/PothosSDR/bin/perseus-sdr.dll' sdrpp_windows_x64/ -ErrorAction SilentlyContinue
 
 cp $build_dir/source_modules/plutosdr_source/Release/plutosdr_source.dll sdrpp_windows_x64/modules/
 cp 'C:/Program Files/PothosSDR/bin/libiio.dll' sdrpp_windows_x64/
 cp 'C:/Program Files/PothosSDR/bin/libad9361.dll' sdrpp_windows_x64/
 
-cp $build_dir/source_modules/rfnm_source/Release/rfnm_source.dll sdrpp_windows_x64/modules/
-cp 'C:/Program Files/RFNM/bin/rfnm.dll' sdrpp_windows_x64/
-cp 'C:/Program Files/RFNM/bin/spdlog.dll' sdrpp_windows_x64/
-cp 'C:/Program Files/RFNM/bin/fmt.dll' sdrpp_windows_x64/
+cp $build_dir/source_modules/rfnm_source/Release/rfnm_source.dll sdrpp_windows_x64/modules/ -ErrorAction SilentlyContinue
+cp 'C:/Program Files/RFNM/bin/rfnm.dll' sdrpp_windows_x64/ -ErrorAction SilentlyContinue
+cp 'C:/Program Files/RFNM/bin/spdlog.dll' sdrpp_windows_x64/ -ErrorAction SilentlyContinue
+cp 'C:/Program Files/RFNM/bin/fmt.dll' sdrpp_windows_x64/ -ErrorAction SilentlyContinue
 
 cp $build_dir/source_modules/rfspace_source/Release/rfspace_source.dll sdrpp_windows_x64/modules/
 
@@ -66,28 +70,35 @@ cp $build_dir/source_modules/sdrpp_server_source/Release/sdrpp_server_source.dll
 
 cp $build_dir/source_modules/spyserver_source/Release/spyserver_source.dll sdrpp_windows_x64/modules/
 
-# cp $build_dir/source_modules/usrp_source/Release/usrp_source.dll sdrpp_windows_x64/modules/
-
+cp $build_dir/source_modules/websdr_source/Release/websdr_source.dll sdrpp_windows_x64/modules/
+cp $build_dir/source_modules/websdr_source/Release/*.dll sdrpp_windows_x64/ -ErrorAction SilentlyContinue
+rm -Force sdrpp_windows_x64/websdr_source.dll -ErrorAction SilentlyContinue
 
 # Copy sink modules
 cp $build_dir/sink_modules/audio_sink/Release/audio_sink.dll sdrpp_windows_x64/modules/
 cp "C:/Program Files (x86)/RtAudio/bin/rtaudio.dll" sdrpp_windows_x64/
 
 cp $build_dir/sink_modules/network_sink/Release/network_sink.dll sdrpp_windows_x64/modules/
-
+cp $build_dir/sink_modules/new_portaudio_sink/Release/new_portaudio_sink.dll sdrpp_windows_x64/modules/ -ErrorAction SilentlyContinue
+cp $build_dir/sink_modules/new_portaudio_sink/Release/portaudio*.dll sdrpp_windows_x64/ -ErrorAction SilentlyContinue
 
 # Copy decoder modules
 cp $build_dir/decoder_modules/atv_decoder/Release/atv_decoder.dll sdrpp_windows_x64/modules/
 
-cp $build_dir/decoder_modules/m17_decoder/Release/m17_decoder.dll sdrpp_windows_x64/modules/
-cp "C:/Program Files/codec2/lib/libcodec2.dll" sdrpp_windows_x64/
+cp $build_dir/decoder_modules/cw_decoder/Release/cw_decoder.dll sdrpp_windows_x64/modules/
+
+cp $build_dir/decoder_modules/m17_decoder/Release/m17_decoder.dll sdrpp_windows_x64/modules/ -ErrorAction SilentlyContinue
+cp "C:/Program Files/codec2/lib/libcodec2.dll" sdrpp_windows_x64/ -ErrorAction SilentlyContinue
 
 cp $build_dir/decoder_modules/meteor_demodulator/Release/meteor_demodulator.dll sdrpp_windows_x64/modules/
 
+cp $build_dir/decoder_modules/pager_decoder/Release/pager_decoder.dll sdrpp_windows_x64/modules/ -ErrorAction SilentlyContinue
+
 cp $build_dir/decoder_modules/radio/Release/radio.dll sdrpp_windows_x64/modules/
 
-
 # Copy misc modules
+cp $build_dir/misc_modules/agent_control/Release/agent_control.dll sdrpp_windows_x64/modules/ -ErrorAction SilentlyContinue
+
 cp $build_dir/misc_modules/discord_integration/Release/discord_integration.dll sdrpp_windows_x64/modules/
 
 cp $build_dir/misc_modules/frequency_manager/Release/frequency_manager.dll sdrpp_windows_x64/modules/
@@ -102,12 +113,65 @@ cp $build_dir/misc_modules/rigctl_server/Release/rigctl_server.dll sdrpp_windows
 
 cp $build_dir/misc_modules/scanner/Release/scanner.dll sdrpp_windows_x64/modules/
 
+cp $build_dir/misc_modules/vip_workbench/Release/vip_workbench.dll sdrpp_windows_x64/modules/
+
+# Ensure vcpkg runtime DLLs (curl, openssl, portaudio, zlib, fftw3, glfw3, zstd, libusb) are in root
+cp "C:/vcpkg/installed/x64-windows/bin/*.dll" sdrpp_windows_x64/ -ErrorAction SilentlyContinue
 
 # Copy supporting libs
-cp 'C:/Program Files/PothosSDR/bin/libusb-1.0.dll' sdrpp_windows_x64/
+cp 'C:/Program Files/PothosSDR/bin/libusb-1.0.dll' sdrpp_windows_x64/ -ErrorAction SilentlyContinue
 cp 'C:/Program Files/PothosSDR/bin/pthreadVC2.dll' sdrpp_windows_x64/
 cp 'C:/Program Files/PothosSDR/bin/libserialport-0.dll' sdrpp_windows_x64/
 cp 'C:/Program Files/PothosSDR/bin/libxml2.dll' sdrpp_windows_x64/
+
+# Bundle clean Windows starter config (WebSDR Uni Twente + VIP Pro Obsidian + 9 themes)
+@"
+{
+    "bandPlan": "Europe",
+    "bandPlanEnabled": true,
+    "bandPlanPos": 0,
+    "centerTuning": false,
+    "colorMap": "Turbo",
+    "fftHeight": 125,
+    "fftHold": true,
+    "fftHoldSpeed": 60,
+    "fftRate": 20,
+    "fftSize": 4096,
+    "fftSmoothing": true,
+    "frequency": 7074000.0,
+    "max": -25.0,
+    "menuWidth": 360,
+    "min": -115.0,
+    "moduleInstances": {
+        "Airspy Source": { "enabled": true, "module": "airspy_source" },
+        "Audio Sink": { "enabled": true, "module": "audio_sink" },
+        "CW Morse Decoder": { "enabled": false, "module": "cw_decoder" },
+        "File Source": { "enabled": true, "module": "file_source" },
+        "Frequency Manager": { "enabled": true, "module": "frequency_manager" },
+        "HackRF Source": { "enabled": true, "module": "hackrf_source" },
+        "KiwiSDR Source": { "enabled": true, "module": "kiwisdr_source" },
+        "Network Sink": { "enabled": true, "module": "network_sink" },
+        "Pager Decoder": { "enabled": false, "module": "pager_decoder" },
+        "RTL-SDR Source": { "enabled": true, "module": "rtl_sdr_source" },
+        "RTL-TCP Source": { "enabled": true, "module": "rtl_tcp_source" },
+        "Radio": { "enabled": true, "module": "radio" },
+        "Recorder": { "enabled": true, "module": "recorder" },
+        "SDR++ Server Source": { "enabled": true, "module": "sdrpp_server_source" },
+        "Scanner": { "enabled": true, "module": "scanner" },
+        "VIP RF Workbench": { "enabled": true, "module": "vip_workbench" },
+        "WebSDR Source": { "enabled": true, "module": "websdr_source" }
+    },
+    "modulesDirectory": "./modules",
+    "resourcesDirectory": "./res",
+    "showMenu": true,
+    "showWaterfall": true,
+    "source": "WebSDR (Uni Twente)",
+    "theme": "VIP Pro Obsidian",
+    "uiScale": 1.0,
+    "vfoOffsets": { "Radio": 0.0 },
+    "windowSize": { "h": 920, "w": 1600 }
+}
+"@ | Set-Content -Encoding UTF8 sdrpp_windows_x64/config.json
 
 Compress-Archive -Path sdrpp_windows_x64/ -DestinationPath sdrpp_windows_x64.zip
 

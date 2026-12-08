@@ -23,6 +23,15 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
@@ -30,6 +39,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -165,6 +175,7 @@ std::vector<uint8_t> base64Decode(const std::string& input) {
     return out;
 }
 
+#ifndef _WIN32
 bool ensurePipewireNullSink() {
     std::string check = "pactl list short sinks 2>/dev/null | grep -q " + std::string(PW_SINK_NAME);
     if (std::system(check.c_str()) == 0) { return true; }
@@ -189,6 +200,7 @@ void killProcessGroupClean(std::atomic<pid_t>& pidAtom) {
     int status = 0;
     waitpid(p, &status, 0);
 }
+#endif
 
 struct PendingCmd {
     enum Type { EVAL_JS, CLICK_WF } type = EVAL_JS;
@@ -324,11 +336,25 @@ private:
         flog::info("WebSDRSourceModule '{}': Start ({})", _this->name, _this->urlBuf);
     }
 
+    void cleanupProcesses() {
+#ifdef _WIN32
+        std::lock_guard<std::mutex> lk(winProcMtx);
+        if (chromeProcHandle != NULL) {
+            ::TerminateProcess(chromeProcHandle, 0);
+            ::WaitForSingleObject(chromeProcHandle, 1500);
+            ::CloseHandle(chromeProcHandle);
+            chromeProcHandle = NULL;
+        }
+#else
+        killProcessGroupClean(parecPid);
+        killProcessGroupClean(chromePid);
+#endif
+    }
+
     static void stop(void* ctx) {
         auto* _this = (WebSDRSourceModule*)ctx;
         if (!_this->running.load() && !_this->audioThread.joinable() && !_this->cdpThread.joinable()) {
-            killProcessGroupClean(_this->parecPid);
-            killProcessGroupClean(_this->chromePid);
+            _this->cleanupProcesses();
             return;
         }
 
@@ -339,8 +365,7 @@ private:
         _this->cdpWs.abort();
         _this->cmdCv.notify_all();
 
-        killProcessGroupClean(_this->parecPid);
-        killProcessGroupClean(_this->chromePid);
+        _this->cleanupProcesses();
 
         if (_this->audioThread.joinable()) { _this->audioThread.join(); }
         if (_this->cdpThread.joinable()) { _this->cdpThread.join(); }
@@ -409,6 +434,20 @@ private:
     }
 
     void audioWorker() {
+#ifdef _WIN32
+        // On Windows, headless Chrome/Edge plays WebAudio directly to the system audio output;
+        // feed paced 12 kHz baseband timing frames into SDR++ so the waterfall and DSP stay active.
+        const size_t chunkFrames = 256;
+        while (running.load() && !abortRequested.load()) {
+            std::memset(stream.writeBuf, 0, chunkFrames * sizeof(dsp::complex_t));
+            audioRmsDb.store(-60.0f);
+            if (!stream.swap((int)chunkFrames)) {
+                break;
+            }
+            audioFrames.fetch_add(chunkFrames);
+            std::this_thread::sleep_for(std::chrono::milliseconds(21));
+        }
+#else
         if (!ensurePipewireNullSink()) {
             flog::warn("WebSDRSourceModule: pactl module-null-sink fehlgeschlagen");
         }
@@ -500,9 +539,61 @@ private:
 
         close(pipefd[0]);
         killProcessGroupClean(parecPid);
+#endif
     }
 
     bool spawnChromium(const std::string& targetUrl) {
+#ifdef _WIN32
+        cleanupProcesses();
+        char tmpDir[MAX_PATH] = "";
+        ::GetTempPathA(MAX_PATH, tmpDir);
+        std::string profileDir = std::string(tmpDir) + "sdrpp_websdr_profile";
+
+        std::vector<std::string> candidates = {
+            "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+            "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+            "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+            "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe"
+        };
+        if (const char* localApp = std::getenv("LOCALAPPDATA")) {
+            candidates.push_back(std::string(localApp) + "\\Google\\Chrome\\Application\\chrome.exe");
+            candidates.push_back(std::string(localApp) + "\\Microsoft\\Edge\\Application\\msedge.exe");
+        }
+        std::string exePath = "msedge.exe";
+        for (const auto& c : candidates) {
+            if (::GetFileAttributesA(c.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                exePath = c;
+                break;
+            }
+        }
+
+        std::ostringstream cmd;
+        cmd << "\"" << exePath << "\" --headless=new --remote-debugging-port=" << CDP_PORT
+            << " --remote-allow-origins=* --autoplay-policy=no-user-gesture-required"
+            << " --no-first-run --no-default-browser-check"
+            << " --disable-background-timer-throttling --disable-renderer-backgrounding"
+            << " --disable-features=CalculateNativeWinOcclusion"
+            << " --user-data-dir=\"" << profileDir << "\" --window-size=1280,840 \"" << targetUrl << "\"";
+        std::string cmdStr = cmd.str();
+        std::vector<char> cmdMutable(cmdStr.begin(), cmdStr.end());
+        cmdMutable.push_back('\0');
+
+        STARTUPINFOA si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        BOOL ok = ::CreateProcessA(
+            NULL, cmdMutable.data(), NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi
+        );
+        if (!ok) {
+            return false;
+        }
+        ::CloseHandle(pi.hThread);
+        {
+            std::lock_guard<std::mutex> lk(winProcMtx);
+            chromeProcHandle = pi.hProcess;
+        }
+        return true;
+#else
         std::system("pkill -f '/tmp/sdrpp_websdr[_]profile' 2>/dev/null || true");
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
         std::string portArg = "--remote-debugging-port=" + std::to_string(CDP_PORT);
@@ -542,6 +633,7 @@ private:
         if (pid < 0) { return false; }
         chromePid.store(pid);
         return true;
+#endif
     }
 
     bool cdpCall(const std::string& method, const nlohmann::json& params, nlohmann::json& outResult, int timeoutMs = 4000) {
@@ -1306,8 +1398,13 @@ private:
     std::atomic<float> audioRmsDb{-120.0f};
     std::atomic<uint64_t> audioFrames{0};
 
+#ifdef _WIN32
+    std::mutex winProcMtx;
+    HANDLE chromeProcHandle = NULL;
+#else
     std::atomic<pid_t> chromePid{-1};
     std::atomic<pid_t> parecPid{-1};
+#endif
 
     char urlBuf[512] = "http://websdr.ewi.utwente.nl:8901/";
     std::string currentMode = "am";

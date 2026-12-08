@@ -17,3 +17,6 @@ target_include_directories(websdr_source PRIVATE
     "${CMAKE_SOURCE_DIR}/decoder_modules/radio/src"
 )
 target_link_libraries(websdr_source PRIVATE OpenSSL::SSL OpenSSL::Crypto CURL::libcurl)
+if (WIN32)
+    target_link_libraries(websdr_source PRIVATE ws2_32 shell32)
+endif ()

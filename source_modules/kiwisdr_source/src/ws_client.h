@@ -43,7 +43,7 @@ private:
     int readExactRaw(uint8_t* dst, size_t len, int timeoutMs, bool allowZeroOnFirstByte);
     void closeRaw();
 
-    int sockFd = -1;
+    intptr_t sockFd = -1;
     ssl_ctx_st* sslCtx = nullptr;
     ssl_st* ssl = nullptr;
     bool tlsActive = false;

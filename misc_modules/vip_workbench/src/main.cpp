@@ -16,11 +16,13 @@
 #include <radio_interface.h>
 #include <sdrpp_server_interface.h>
 
+#ifndef _WIN32
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -445,7 +447,11 @@ private:
 
     void reloadSearchCatalog() {
         std::vector<SearchEntry> items;
-        std::string home = std::getenv("HOME") ? std::getenv("HOME") : ".";
+        const char* homeEnv = std::getenv("HOME");
+#ifdef _WIN32
+        if (!homeEnv) { homeEnv = std::getenv("USERPROFILE"); }
+#endif
+        std::string home = homeEnv ? homeEnv : ".";
 
         // 1. Load SDR++ bookmarks
         std::string bmPath = home + "/.config/sdrpp/frequency_manager_config.json";
@@ -578,16 +584,20 @@ private:
     void stopSweep(bool resumeSdrpp, double tuneAfterHz = -1.0) {
         if (sweepRunning.load() || sweepThread.joinable()) {
             sweepRunning.store(false);
+#ifndef _WIN32
             pid_t pid = sweepChildPid.load();
             if (pid > 0) {
                 kill(-pid, SIGTERM);
                 kill(pid, SIGTERM);
             }
+#endif
             if (sweepThread.joinable()) {
                 sweepThread.join();
             }
+#ifndef _WIN32
             // Ask Pi container to ensure hackrf_sweep exited cleanly so USB is immediately free
             std::system("ssh -4 -o BatchMode=yes -o ConnectTimeout=3 -p 22222 root@homeassistant.local \"docker exec hackrf-net pkill -f hackrf_sweep 2>/dev/null || true\" >/dev/null 2>&1");
+#endif
         }
 
         if (resumeSdrpp) {
@@ -603,6 +613,14 @@ private:
     }
 
     void sweepWorkerLoop() {
+#ifdef _WIN32
+        {
+            std::lock_guard<std::mutex> lk(panoMtx);
+            sweepStatusMsg = "0-6 GHz Pi-SSH-Sweep ist nur unter Linux verfuegbar";
+        }
+        sweepRunning.store(false);
+        return;
+#else
         // Wait briefly for SDR++ Server to release HackRF USB handle
         for (int i = 0; i < 10 && sweepRunning.load(); i++) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -755,6 +773,7 @@ private:
                 sweepStatusMsg = "Sweep gestoppt";
             }
         }
+#endif
     }
 
     void drawPanoramaWindow() {
@@ -1280,7 +1299,9 @@ private:
     EventHandler<ImGui::WaterFall::FFTRedrawArgs> fftRedrawHandler;
 
     std::atomic<bool> sweepRunning{ false };
+#ifndef _WIN32
     std::atomic<pid_t> sweepChildPid{ -1 };
+#endif
     std::thread sweepThread;
     std::mutex panoMtx;
     std::vector<float> liveDb;

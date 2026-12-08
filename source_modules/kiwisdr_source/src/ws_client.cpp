@@ -1,19 +1,63 @@
 #include "ws_client.h"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#define WS_SHUTDOWN_BOTH SD_BOTH
+#define WS_MSG_NOSIGNAL 0
+static void wsCloseSocket(intptr_t fd) {
+    if (fd >= 0) { ::closesocket((SOCKET)fd); }
+}
+static int wsPoll(struct pollfd* fds, unsigned long nfds, int timeoutMs) {
+    return ::WSAPoll(fds, nfds, timeoutMs);
+}
+static void wsEnsureInit() {
+    static std::once_flag once;
+    std::call_once(once, []() {
+        WSADATA wsa{};
+        ::WSAStartup(MAKEWORD(2, 2), &wsa);
+    });
+}
+static bool wsIsWouldBlockOrIntr() {
+    int e = ::WSAGetLastError();
+    return (e == WSAEWOULDBLOCK || e == WSAEINPROGRESS || e == WSAEINTR);
+}
+#else
 #include <arpa/inet.h>
-#include <cctype>
-#include <cerrno>
-#include <cstring>
 #include <fcntl.h>
 #include <netdb.h>
-#include <openssl/evp.h>
-#include <openssl/rand.h>
-#include <openssl/ssl.h>
 #include <poll.h>
-#include <sstream>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <unistd.h>
+#define WS_SHUTDOWN_BOTH SHUT_RDWR
+#define WS_MSG_NOSIGNAL MSG_NOSIGNAL
+static void wsCloseSocket(intptr_t fd) {
+    if (fd >= 0) { ::close((int)fd); }
+}
+static int wsPoll(struct pollfd* fds, unsigned long nfds, int timeoutMs) {
+    return ::poll(fds, (nfds_t)nfds, timeoutMs);
+}
+static void wsEnsureInit() {}
+static bool wsIsWouldBlockOrIntr() {
+    return (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR);
+}
+#endif
+
+#include <cctype>
+#include <cerrno>
+#include <cstring>
+#include <openssl/evp.h>
+#include <openssl/rand.h>
+#include <openssl/ssl.h>
+#include <sstream>
 
 namespace {
 std::string toLowerAscii(std::string s) {
@@ -76,9 +120,13 @@ WsClient::~WsClient() {
 
 void WsClient::abort() {
     aborted.store(true);
-    int fd = sockFd;
+    intptr_t fd = sockFd;
     if (fd >= 0) {
-        ::shutdown(fd, SHUT_RDWR);
+#ifdef _WIN32
+        ::shutdown((SOCKET)fd, WS_SHUTDOWN_BOTH);
+#else
+        ::shutdown((int)fd, WS_SHUTDOWN_BOTH);
+#endif
     }
 }
 
@@ -99,8 +147,12 @@ void WsClient::closeRaw() {
         sslCtx = nullptr;
     }
     if (sockFd >= 0) {
-        ::shutdown(sockFd, SHUT_RDWR);
-        ::close(sockFd);
+#ifdef _WIN32
+        ::shutdown((SOCKET)sockFd, WS_SHUTDOWN_BOTH);
+#else
+        ::shutdown((int)sockFd, WS_SHUTDOWN_BOTH);
+#endif
+        wsCloseSocket(sockFd);
         sockFd = -1;
     }
     tlsActive = false;
@@ -109,6 +161,7 @@ void WsClient::closeRaw() {
 }
 
 bool WsClient::connect(const std::string& host, int port, const std::string& path, bool useTls, std::string& errOut) {
+    wsEnsureInit();
     disconnect();
     aborted.store(false);
     return connectTcpAndHandshake(host, port, path, useTls, 3, errOut);
@@ -125,35 +178,63 @@ bool WsClient::connectTcpAndHandshake(const std::string& host, int port, const s
     struct addrinfo* res = nullptr;
     int gaiErr = ::getaddrinfo(host.c_str(), portStr, &hints, &res);
     if (gaiErr != 0 || !res) {
+#ifdef _WIN32
+        errOut = std::string("DNS-Fehler: ") + gai_strerrorA(gaiErr);
+#else
         errOut = std::string("DNS-Fehler: ") + gai_strerror(gaiErr);
+#endif
         return false;
     }
 
-    int fd = -1;
+    intptr_t fd = -1;
     for (struct addrinfo* p = res; p && !aborted.load(); p = p->ai_next) {
-        fd = ::socket(p->ai_family, p->ai_socktype, p->ai_protocol);
-        if (fd < 0) { continue; }
-
-        int flags = ::fcntl(fd, F_GETFL, 0);
-        ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-
-        int rc = ::connect(fd, p->ai_addr, p->ai_addrlen);
-        if (rc < 0 && errno != EINPROGRESS) {
-            ::close(fd);
+#ifdef _WIN32
+        SOCKET s = ::socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (s == INVALID_SOCKET) { continue; }
+        fd = (intptr_t)s;
+        u_long nb = 1;
+        ::ioctlsocket(s, FIONBIO, &nb);
+        int rc = ::connect(s, p->ai_addr, (int)p->ai_addrlen);
+        if (rc == SOCKET_ERROR && !wsIsWouldBlockOrIntr()) {
+            wsCloseSocket(fd);
             fd = -1;
             continue;
         }
         if (rc != 0) {
-            struct pollfd pfd{fd, POLLOUT, 0};
-            int pr = ::poll(&pfd, 1, 5000);
+            WSAPOLLFD pfd{s, POLLOUT, 0};
+            int pr = wsPoll(&pfd, 1, 5000);
             int soErr = 0;
             socklen_t sl = sizeof(soErr);
-            if (pr <= 0 || ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &soErr, &sl) < 0 || soErr != 0) {
-                ::close(fd);
+            if (pr <= 0 || ::getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&soErr, &sl) < 0 || soErr != 0) {
+                wsCloseSocket(fd);
                 fd = -1;
                 continue;
             }
         }
+#else
+        int s = ::socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (s < 0) { continue; }
+        fd = s;
+        int flags = ::fcntl(s, F_GETFL, 0);
+        ::fcntl(s, F_SETFL, flags | O_NONBLOCK);
+        int rc = ::connect(s, p->ai_addr, p->ai_addrlen);
+        if (rc < 0 && errno != EINPROGRESS) {
+            wsCloseSocket(fd);
+            fd = -1;
+            continue;
+        }
+        if (rc != 0) {
+            struct pollfd pfd{s, POLLOUT, 0};
+            int pr = wsPoll(&pfd, 1, 5000);
+            int soErr = 0;
+            socklen_t sl = sizeof(soErr);
+            if (pr <= 0 || ::getsockopt(s, SOL_SOCKET, SO_ERROR, &soErr, &sl) < 0 || soErr != 0) {
+                wsCloseSocket(fd);
+                fd = -1;
+                continue;
+            }
+        }
+#endif
         // Keep socket non-blocking for controlled poll() reads
         break;
     }
@@ -181,7 +262,7 @@ bool WsClient::connectTcpAndHandshake(const std::string& host, int port, const s
             return false;
         }
         SSL_set_tlsext_host_name(ssl, host.c_str());
-        SSL_set_fd(ssl, sockFd);
+        SSL_set_fd(ssl, (int)sockFd);
 
         while (!aborted.load()) {
             int r = SSL_connect(ssl);
@@ -189,8 +270,12 @@ bool WsClient::connectTcpAndHandshake(const std::string& host, int port, const s
             int sslErr = SSL_get_error(ssl, r);
             if (sslErr == SSL_ERROR_WANT_READ || sslErr == SSL_ERROR_WANT_WRITE) {
                 short ev = (sslErr == SSL_ERROR_WANT_READ) ? POLLIN : POLLOUT;
-                struct pollfd pfd{sockFd, ev, 0};
-                if (::poll(&pfd, 1, 5000) <= 0) {
+#ifdef _WIN32
+                WSAPOLLFD pfd{(SOCKET)sockFd, ev, 0};
+#else
+                struct pollfd pfd{(int)sockFd, ev, 0};
+#endif
+                if (wsPoll(&pfd, 1, 5000) <= 0) {
                     errOut = "TLS-Handshake Timeout";
                     closeRaw();
                     return false;
@@ -315,22 +400,39 @@ bool WsClient::writeAllRaw(const uint8_t* data, size_t len) {
             int sslErr = SSL_get_error(ssl, w);
             if (sslErr == SSL_ERROR_WANT_READ || sslErr == SSL_ERROR_WANT_WRITE) {
                 short ev = (sslErr == SSL_ERROR_WANT_READ) ? POLLIN : POLLOUT;
-                struct pollfd pfd{sockFd, ev, 0};
-                if (::poll(&pfd, 1, 3000) <= 0) { return false; }
+#ifdef _WIN32
+                WSAPOLLFD pfd{(SOCKET)sockFd, ev, 0};
+#else
+                struct pollfd pfd{(int)sockFd, ev, 0};
+#endif
+                if (wsPoll(&pfd, 1, 3000) <= 0) { return false; }
                 continue;
             }
             return false;
         } else {
-            ssize_t w = ::send(sockFd, data + sent, len - sent, MSG_NOSIGNAL);
+#ifdef _WIN32
+            int w = ::send((SOCKET)sockFd, reinterpret_cast<const char*>(data + sent), (int)(len - sent), 0);
             if (w > 0) {
                 sent += (size_t)w;
                 continue;
             }
-            if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
-                struct pollfd pfd{sockFd, POLLOUT, 0};
-                if (::poll(&pfd, 1, 3000) <= 0) { return false; }
+            if (w < 0 && wsIsWouldBlockOrIntr()) {
+                WSAPOLLFD pfd{(SOCKET)sockFd, POLLOUT, 0};
+                if (wsPoll(&pfd, 1, 3000) <= 0) { return false; }
                 continue;
             }
+#else
+            ssize_t w = ::send((int)sockFd, data + sent, len - sent, MSG_NOSIGNAL);
+            if (w > 0) {
+                sent += (size_t)w;
+                continue;
+            }
+            if (w < 0 && wsIsWouldBlockOrIntr()) {
+                struct pollfd pfd{(int)sockFd, POLLOUT, 0};
+                if (wsPoll(&pfd, 1, 3000) <= 0) { return false; }
+                continue;
+            }
+#endif
             return false;
         }
     }
@@ -356,12 +458,16 @@ int WsClient::readSomeRaw(uint8_t* dst, size_t cap, int timeoutMs) {
             return (r > 0) ? r : -1;
         }
 
-        struct pollfd pfd{sockFd, POLLIN, 0};
-        int pr = ::poll(&pfd, 1, timeoutMs);
+#ifdef _WIN32
+        WSAPOLLFD pfd{(SOCKET)sockFd, POLLIN, 0};
+#else
+        struct pollfd pfd{(int)sockFd, POLLIN, 0};
+#endif
+        int pr = wsPoll(&pfd, 1, timeoutMs);
         if (aborted.load()) { return -1; }
         if (pr == 0) { return 0; } // Timeout
         if (pr < 0) {
-            if (errno == EINTR) { continue; }
+            if (wsIsWouldBlockOrIntr()) { continue; }
             return -1;
         }
         if (pfd.revents & (POLLERR | POLLNVAL)) { return -1; }
@@ -373,10 +479,17 @@ int WsClient::readSomeRaw(uint8_t* dst, size_t cap, int timeoutMs) {
             if (sslErr == SSL_ERROR_WANT_READ || sslErr == SSL_ERROR_WANT_WRITE) { continue; }
             return -1;
         } else {
-            ssize_t r = ::recv(sockFd, dst, cap, 0);
+#ifdef _WIN32
+            int r = ::recv((SOCKET)sockFd, reinterpret_cast<char*>(dst), (int)cap, 0);
+            if (r > 0) { return r; }
+            if (r == 0) { return -1; }
+            if (wsIsWouldBlockOrIntr()) { continue; }
+#else
+            ssize_t r = ::recv((int)sockFd, dst, cap, 0);
             if (r > 0) { return (int)r; }
             if (r == 0) { return -1; }
-            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) { continue; }
+            if (wsIsWouldBlockOrIntr()) { continue; }
+#endif
             return -1;
         }
     }

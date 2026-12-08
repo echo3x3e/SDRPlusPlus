@@ -17,9 +17,20 @@
 #include <curl/curl.h>
 #include <json.hpp>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#else
 #include <fcntl.h>
 #include <sys/types.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -184,6 +195,9 @@ double snapKiwiSampleRate(double rawSr) {
 }
 
 void openUrlInBrowser(const std::string& url) {
+#ifdef _WIN32
+    ShellExecuteA(NULL, "open", url.c_str(), NULL, NULL, SW_SHOWNORMAL);
+#else
     pid_t pid = fork();
     if (pid == 0) {
         // Double-fork so child is reparented to init (no zombie)
@@ -201,6 +215,7 @@ void openUrlInBrowser(const std::string& url) {
         }
         _exit(0);
     }
+#endif
 }
 
 } // namespace
