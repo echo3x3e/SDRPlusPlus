@@ -1,3 +1,46 @@
+# SDR++ Ultimate Edition (Community Fork)
+
+> Enhanced community fork adding **9 hardware & pro-software UI designs** (with segmented LED & analog-needle S-meters), **unified plugin & decoder management**, **real-time Audio DNR / Auto-Notch / EQ**, a **native live CW Morse decoder**, a **smart preset/lockout scanner**, **native KiwiSDR & Uni Twente WebSDR sources**, and **DAB+ MOT/TII & FM RDS reliability fixes**.
+>
+> Upstream repository: [AlexandreRouma/SDRPlusPlus](https://github.com/AlexandreRouma/SDRPlusPlus) | Themes-only branch (strict `IMGUI_COL_IDS`): [`themes-hardware-and-studio`](https://github.com/echo3x3e/SDRPlusPlus/tree/themes-hardware-and-studio)
+
+### Visual Showcase (Live 40m / 20m HF Reception)
+
+**1. VIP Pro Obsidian (24-Segment LED S-Meter + Native 0–29.2 MHz Uni Twente Panorama + Centered 12 kHz FT8 FFT)**
+![VIP Pro Obsidian](docs/screenshots/vip_pro_obsidian.png)
+
+**2. Yaesu FT-DX101 Amber (Hardware VFD Theme + Analog Needle S-Meter + Inferno Colormap)**
+![Yaesu FT-DX101 Amber](docs/screenshots/yaesu_ftdx101_amber.png)
+
+**3. Kenwood TS-990 Phosphor (CRT Phosphor Green + Analog Needle S-Meter + Classic Green Colormap)**
+![Kenwood TS-990 Phosphor](docs/screenshots/kenwood_ts990_phosphor.png)
+
+### Feature Comparison: Vanilla SDR++ vs. Other Forks vs. This Fork
+
+| Capability | Vanilla SDR++ | Other Forks (Brown / SDRIAK / CE) | This Fork (`ultimate-edition`) |
+| --- | --- | --- | --- |
+| **Themes & Hardware Ergonomics** | 5 basic themes | Mostly unchanged | **9 transceiver & pro-SDR themes** (`Icom IC-7300 Pro`, `Yaesu FT-DX101 Amber`, `Kenwood TS-990 Phosphor`, `Rohde & Schwarz Lab`, `VIP Pro Obsidian`, `SDRconnect Dark`, `Aaronia RTSA Tactical`, `SDR# Airspy Studio`, `Daylight Field`) with Top-Bar **Design** picker & auto-paired colormaps |
+| **S-Meter / SNR Readout** | Basic linear bar (`0..90`) | Bargraph + peak hold (SDRIAK) | **Dual-mode**: backlit **Analog Needle** faceplate (`S1..S9+60` + arc + peak dot) or **24-Segment LED Bargraph** + live FFT peak-over-median fallback when VFO SNR is unavailable |
+| **Audio Noise Reduction & EQ** | High-pass & FM IFNR only | LogMMSE/OMLSA (SDRIAK) or Vowel Squelch (Brown) | Header-only O(1)/sample `AudioDNR` in `afChain`: **3-level adaptive DNR**, **LMS Auto-Notch** for heterodynes, and **Speech (300–2.8k)** / **CW (700 Hz)** biquad EQ |
+| **CW (Morse) Decoding** | Not built-in | `TinyCW` (Brown) | Standalone `cw_decoder` plugin: Goertzel tone filter (`400–1000 Hz`), adaptive **6–45 WPM** timing tracker, ITU table, live console & band presets |
+| **Frequency Scanner** | Raw start/stop range scan | Automated seek/mute & linger filters (CE) | **6 1-click band presets** (`UKW`, `Flugfunk`, `2m`, `PMR446`, `70cm`, `CB`), **Auto-Mute while seeking** (`SinkManager::setStreamMuted`), **±5 kHz Lockout list**, and clickable **16-hit log** |
+| **Plugin & Decoder Control** | Long flat scrolling sidebar | Unchanged stacking accordion | **5 segmented workflow tabs** (`Empfang | Decoder | Suche | System | Alle`), **Decoder Quick-Control deck with Solo Mode** (auto-disables competing decoders), and searchable **Plugin Hub** (`Aktiv/Aus`, category filter, `Oeffnen` focus jump) |
+| **KiwiSDR & WebSDR** | Separate standalone client | Basic KiwiSDR/WebSDR link (SDRIAK) | Native WebSocket `kiwisdr_source` (live 0–30 MHz waterfall + 800+ server browser) + native `websdr_source` (12 kHz PipeWire audio + 1024-bin spectrum/Turbo waterfall extraction + **0.1 kHz click-to-tune**) |
+| **Broadcast Decoders & Workbench** | FM RDS, external/no DAB+ | Bundled extras | Improved pilot-locked FM RDS, native **DAB+ MOT Slideshow & TII mast telemetry** (`welle.io`), `Auto` dB contrast button, and context-aware VHF/UHF/HF band ribbons |
+
+### Concrete Real-World Examples
+
+1. **Weak HF DX with Heterodyne Whistle (`AudioDNR` + `LMS Auto-Notch`):**
+   Switching from noisy 40m SSB static to clear speech requires no external virtual audio cable: select `DNR: Mittel` and enable `Auto-Notch` right inside the Radio panel to strip narrowband carrier whistles in O(1) CPU per sample while the `Speech` EQ boosts vocal intelligibility.
+2. **Instant Unattended Airband Scanning Without Static Blasts (`scanner`):**
+   Click `Flugfunk` (`118–137 MHz`, `25 kHz` step) and keep `Auto-Mute beim Suchen` checked: audio stays silent across empty frequencies, local birdies can be permanently ignored with 1 click on `Frequenz sperren` (±5 kHz lockout), and active transmissions appear in the clickable `Treffer-Protokoll`.
+3. **1-Click Transceiver Look & Night/Field Switching (`ThemeManager` + `Design` Picker):**
+   Click **Design** in the top bar next to the 1-click source pills to switch between a dark studio OLED look (`VIP Pro Obsidian`), a backlit analog VFD transceiver with mechanical S-meter needle (`Yaesu FT-DX101 Amber` + `Inferno`), military CRT green (`Kenwood TS-990 Phosphor` + `Classic Green`), or high-contrast outdoor readability (`Feld-Betrieb Tag (Hell)`).
+4. **Zero-Friction Decoder Switching (`Decoder-Schnellsteuerung`):**
+   Instead of scrolling past dozens of collapsed panels or creating module instances manually, open the `Decoder` tab, tick `Allein-Modus`, and click any decoder pill (`Radio`, `CW Morse`, `DAB+`, `Pager`, `Meteor`, `VOR`, `M17`, `ATV`) to load, enable, and focus it while cleanly pausing others.
+
+---
+
 # SDR++, The bloat-free SDR software<br>
 
 ![Screenshot](https://i.imgur.com/Ter2MQJ.png)
